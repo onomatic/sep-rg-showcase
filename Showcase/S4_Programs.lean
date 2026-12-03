@@ -327,11 +327,28 @@ end StateOps
 
 /-! ## 3. `IO`, through a free monad
 
-The program is written once, as data: a free monad over its operations. Interpreted into `IO`,
-it runs. Interpreted into `Comp`, by a monad morphism, it has a semantics, and `rg_vcgen` proves
-it. -/
+**The problem.** `IO`'s primitives are opaque: Lean gives them no meaning, so there is no monad
+morphism from `IO` into `Comp`, and a program written in `IO` cannot be verified as it stands.
 
-/-- A free monad: done, or an operation and what follows from its result. -/
+**The approach.** Write the program against its *operations*, as data: a free monad over a type
+of operations. The code looks as it would in `IO`. Then give each operation two meanings, one in
+`IO` (what it does) and one in `Comp` (the step it takes on the state). Because the monad is
+free, each extends to the whole program, by structural recursion: one interpretation runs it,
+the other gives it its semantics. Both start from the same term, so the program that runs is
+the program that is proved.
+
+| operation | in `IO` | in `Comp` |
+| --- | --- | --- |
+| `incr` | `ref.modify (· + 1)` | one atomic step, `n ↦ n + 1` |
+| `get` | `ref.get` | one atomic step, returning `n` |
+| `log s` | `IO.println s` | no step |
+
+What is trusted is this table: that each operation's two meanings agree. It is checked by eye,
+one operation at a time; `IO` itself has no semantics to prove it against. -/
+
+/-! ### The free monad: plumbing, written once for any operations -/
+
+/-- Done, or an operation and what follows from its result. -/
 inductive Freer (F : Type → Type) (α : Type) : Type 1 where
   | pure : α → Freer F α
   | op {β : Type} : F β → (β → Freer F α) → Freer F α
@@ -349,82 +366,94 @@ instance : Monad (Freer F) where
 /-- Perform one operation. -/
 def Freer.lift {α : Type} (o : F α) : Freer F α := .op o .pure
 
-/-- The operations: a shared counter, and logging. -/
+/-- Interpret a program in any monad, given each operation's meaning there. -/
+def Freer.foldM {m : Type → Type u} [Monad m] (h : {β : Type} → F β → m β) {α : Type} :
+    Freer F α → m α
+  | .pure a => Pure.pure a
+  | .op o c => h o >>= fun b => (c b).foldM h
+
+/-! ### The operations, and the program -/
+
+/-- A shared counter, and logging. -/
 inductive Op : Type → Type where
   | incr : Op Unit
   | get : Op ℕ
   | log : String → Op Unit
 
-/-- The program, written once. -/
+/-- The program: log, increment twice, and return the count. -/
 def prog : Freer Op ℕ := do
   Freer.lift (.log "incrementing twice")
   Freer.lift .incr
   Freer.lift .incr
   Freer.lift .get
 
-/-! ### Run in `IO`: the counter in a reference cell, logging to standard output -/
+/-! ### Its meaning in `IO`: it runs -/
 
-def Op.runIO (ref : IO.Ref ℕ) {β : Type} : Op β → IO β
+/-- Each operation in `IO`: the counter in a reference cell, logging to standard output. -/
+def Op.inIO (ref : IO.Ref ℕ) {β : Type} : Op β → IO β
   | .incr => ref.modify (· + 1)
   | .get => ref.get
   | .log s => IO.println s
-
-def Freer.runIO (ref : IO.Ref ℕ) {α : Type} : Freer Op α → IO α
-  | .pure a => Pure.pure a
-  | .op o c => o.runIO ref >>= fun b => (c b).runIO ref
 
 /-- info: incrementing twice
 2 -/
 #guard_msgs in
 #eval show IO Unit from do
   let ref ← IO.mkRef 0
-  let n ← prog.runIO ref
+  let n ← prog.foldM (Op.inIO ref)
   IO.println n
 
-/-! ### Interpreted into programs: each operation an atomic step; logging changes nothing -/
+/-! ### Its meaning in `Comp`: it is proved -/
 
 section Semantics
 
 variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set ℕ)] [SyncSteps C ℕ]
 
-noncomputable def Op.interp {β : Type} : Op β → Comp C β
+/-- Each operation in `Comp`: an atomic step on the counter, or none. -/
+noncomputable def Op.inComp {β : Type} : Op β → Comp C β
   | .incr => Comp.atomic fun n => ((), n + 1)
   | .get => Comp.atomic fun n => (n, n)
   | .log _ => Pure.pure ()
 
-noncomputable def Freer.interp {α : Type} : Freer Op α → Comp C α
-  | .pure a => (Pure.pure a : Comp C α)
-  | .op o c => o.interp >>= fun b => (c b).interp
+/-- The program in `Comp`. -/
+noncomputable def inComp {α : Type} (x : Freer Op α) : Comp C α :=
+  x.foldM (m := Comp C) fun o => Op.inComp o
 
-theorem Freer.interp_bind {α β : Type} (x : Freer Op α) (f : α → Freer Op β) :
-    (x >>= f).interp (C := C) = x.interp >>= fun a => (f a).interp := by
+theorem inComp_bind {α β : Type} (x : Freer Op α) (f : α → Freer Op β) :
+    inComp (C := C) (x >>= f) = inComp x >>= fun a => inComp (f a) := by
   induction x with
-  | pure a => exact (pure_bind (f := fun a => (f a).interp (C := C)) a).symm
+  | pure a => exact (pure_bind (f := fun a => inComp (C := C) (f a)) a).symm
   | op o c ih =>
-    change (o.interp >>= fun b => ((c b).bind f).interp (C := C)) =
-      (o.interp >>= fun b => (c b).interp) >>= _
+    change (Op.inComp o >>= fun b => inComp (C := C) ((c b).bind f)) =
+      (Op.inComp o >>= fun b => inComp (c b)) >>= _
     rw [bind_assoc]
     exact congrArg _ (funext ih)
 
-/-- The interpretation is a monad morphism. -/
+/-- The interpretation into `Comp` is a monad morphism, so `rg_vcgen` takes it through the
+program's binds. -/
 noncomputable instance : RGInterp (Freer Op) C where
-  interp := Freer.interp
+  interp := inComp
   interp_pure _ := rfl
-  interp_bind := Freer.interp_bind
+  interp_bind := inComp_bind
 
-@[rg_unfold] theorem interp_incr :
-    RGInterp.interp (C := C) (Freer.lift Op.incr) = Comp.atomic fun n => ((), n + 1) :=
-  bind_pure (Op.interp (C := C) Op.incr)
+@[rg_unfold] theorem interp_lift {β : Type} (o : Op β) :
+    RGInterp.interp (C := C) (Freer.lift o) = Op.inComp o :=
+  bind_pure (Op.inComp (C := C) o)
 
-@[rg_unfold] theorem interp_get :
-    RGInterp.interp (C := C) (Freer.lift Op.get) = Comp.atomic fun n => (n, n) :=
-  bind_pure (Op.interp (C := C) Op.get)
+@[rg_unfold] theorem inComp_incr : Op.inComp (C := C) .incr = Comp.atomic fun n => ((), n + 1) := rfl
+@[rg_unfold] theorem inComp_get : Op.inComp (C := C) .get = Comp.atomic fun n => (n, n) := rfl
+@[rg_unfold] theorem inComp_log (s : String) : Op.inComp (C := C) (.log s) = Pure.pure () := rfl
 
-@[rg_unfold] theorem interp_log (s : String) :
-    RGInterp.interp (C := C) (Freer.lift (Op.log s)) = Pure.pure () :=
-  bind_pure (Op.interp (C := C) (Op.log s))
+/-- What the program means: two increments and a read, the log having no effect on the state. -/
+example : RGInterp.interp (C := C) prog =
+    (do
+      Comp.atomic fun n => ((), n + 1)
+      Comp.atomic fun n => ((), n + 1)
+      Comp.atomic fun n => (n, n)) := by
+  simp only [prog, RGInterp.interp_bind, interp_lift, inComp_incr, inComp_get, inComp_log,
+    pure_bind]
 
-/-- The same program, proved: with no interference, it returns two more than it started with. -/
+/-- And what is proved of it: with no interference, it returns two more than it started with. -/
 example : RGInterp.interp (C := C) prog ≤
     Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ {x | r = x.1 + 2 ∧ x.2 = r} := by
   rg_vcgen with grind
