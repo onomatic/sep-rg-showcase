@@ -28,18 +28,20 @@ everything `vcgen` does, and more.
 | postconditions | of the final state; the initial one through a ghost variable (`s = n`) | relations between initial and final states |
 | `StateT`, `ReaderT`, `ExceptT`, `OptionT` | yes | yes, over `Comp` |
 | other monads | by a `WP` instance | by a monad morphism into `Comp` (`RGInterp`, §4) |
+| deeply embedded languages | by a `WP` instance for the syntax | by a meaning in `Comp`, by structural recursion; unknown parts by hypotheses |
 | `if`, `match`, early `return` | yes | yes |
 | `for` loops | invariant over the elements consumed | specification of the rest of the loop |
 | `while` / `repeat` | invariant and variant | specification and variant, or partial correctness without one |
-| specifications of calls | `@[spec]` | `@[rg_spec]` |
+| specifications of calls | `@[spec]` | `@[rg_spec]`, or a hypothesis |
 | other threads acting meanwhile | no | the rely |
 | what a thread may do to others | no | the guarantee |
 | parallel composition | no | the rely-guarantee rule, a thread at a time |
 | atomicity | the whole program is one step | each operation is its own step |
 
 Where `vcgen` is ahead: it is part of Lean, more widely used, and has a larger library of
-specifications for the standard library's operations; its interpretation can be given to a deep
-embedding directly. `rg_vcgen` is a research prototype; its conditions are about relations, so a
+specifications for the standard library's operations; and its assertions can be chosen for each
+kind of program (an environment and a state, say), where `rg_vcgen`'s are always relations on one
+state type. `rg_vcgen` is a research prototype; its conditions are about relations, so a
 specification that mentions the initial state needs no ghost variable.
 -/
 
