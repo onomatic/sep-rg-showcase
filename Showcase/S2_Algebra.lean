@@ -9,9 +9,15 @@ development this follows closely. Programs **and** specifications are elements o
 of commands `C`, and "`c` meets `d`" is just `c ≤ d`. Proof rules become algebraic laws, and
 laws proved from the axioms hold in every model (section 3 gives one).
 
-The class is `RGAlgebra.RelyGuaranteeAlgebra C`: a completely distributive lattice with
-sequential composition `⨾`, parallel composition `∥` and weak conjunction `⋒`, related by
-exchange laws. Steps and tests over a state type `α` come in through `Tests` and `SyncSteps`.
+The algebra is built in layers, and each layer supports its own logic:
+
+1. a **complete lattice** of commands: arbitrary (not only finite) nondeterministic choice;
+2. with **sequential composition and tests** (`SeqAlgebra`, `SeqTests`): Hoare logic, with
+   triples `{p} c {q}` defined as `τ p ⨾ c ≤ c ⨾ τ q`, as in Kleene algebra with tests;
+3. with **parallel composition and weak conjunction** (`RelyGuaranteeAlgebra`), related by
+   exchange laws;
+4. with **program and environment steps** (`SyncSteps`): rely-guarantee specifications, which
+   are themselves commands.
 
 The order is the dual of the one in Hayes's papers, as in the Isabelle development, so that
 composition distributes over joins (as in the quantales of separation logic): `c ≤ d` means `c` refines `d`, `⊔` is nondeterministic choice, `⊤` is
@@ -22,76 +28,124 @@ Each law below is an `example`, checked against the library.
 
 namespace Showcase.Algebra
 
-open RGAlgebra SeqAlgebra RelyGuaranteeAlgebra Steps SyncSteps
+open RGAlgebra SeqAlgebra SeqTests RelyGuaranteeAlgebra Steps SyncSteps
 
-section Pure
+/-! ## 1. A complete lattice of commands
 
-variable {C : Type*} [RelyGuaranteeAlgebra C] (c c' d d' : C)
+Commands form a completely distributive lattice: `⨆ i, c i` is nondeterministic choice among
+*any* family, finite or not, and `⨅` exists too. `⊤` (abort) is refined by everything; `⊥`
+(magic, no behaviours) refines everything. -/
 
-/-! ## The lattice: refinement and choice
+section Lattice
 
-`c ⊔ d` behaves as either; each branch refines the choice. `⊤` (abort) is refined by
-everything, and `⊥` (magic, no behaviours at all) refines everything. -/
+variable {C : Type*} [SeqAlgebra C] (c d : C)
 
-example : c ≤ c ⊔ d := le_sup_left
+/-- Each alternative refines the choice, among infinitely many. -/
+example (f : ℕ → C) : f 3 ≤ ⨆ n, f n := le_iSup f 3
+
 example : c ≤ ⊤ := le_top
 
-/-! ## Sequential composition
+/-! ## 2. Sequential composition and tests: Hoare logic
 
-`c ⨾ d` runs `c` then `d`. It is associative with unit `nil` (terminate at once), distributes
-over choice, and nothing can follow an abort. -/
+`c ⨾ d` runs `c` then `d`, with unit `nil`; it distributes over every choice on the left and
+every nonempty choice on the right. -/
 
-example : (c ⨾ d) ⨾ c' = c ⨾ (d ⨾ c') := seq_assoc c d c'
+example (S : Set C) : sSup S ⨾ d = ⨆ c ∈ S, c ⨾ d := sSup_seq S d
 example : nil ⨾ c = c := nil_seq c
-example : c ⨾ (d ⊔ d') = c ⨾ d ⊔ c ⨾ d' := seq_sup_right c d d'
-example : ⊤ ⨾ c = ⊤ := abort_seq c
 
-/-! Iteration `iter c` is the greatest fixed point of `x ↦ nil ⊔ c ⨾ x`: any number of
-iterations, finitely or infinitely many. It splits into the finite iterations (the least fixed
-point, `fiter`) and the infinite ones, and is reasoned about by induction. -/
+/-! Iteration `iter c` is the greatest fixed point of `x ↦ nil ⊔ c ⨾ x`: finitely or infinitely
+many iterations. `fiter c`, the least, is the finite iterations. -/
 
 example : iter c = nil ⊔ c ⨾ iter c := iter_unfold c
 example : iter c = fiter c ⊔ infiter c := iter_isolation c
-example (x : C) (h : x ≤ d ⊔ c ⨾ x) : x ≤ iter c ⨾ d := iter_induct h
 
-/-! ## Parallel composition
+end Lattice
 
-`c ∥ d` is a commutative monoid with unit `skip` (terminate, letting the environment act). It
-distributes over nonempty choice, and is abort-strict: a thread that aborts aborts the whole. -/
+/-! A test `τ p` terminates where `p` holds and is magic elsewhere; a program step `π r` moves
+the state along `r`. The Hoare triple `{p} c {q}` is `τ p ⨾ c ≤ c ⨾ τ q`: run from `p`, `c`
+behaves as `c` followed by checking `q`. Its rules are laws of the algebra. -/
+
+section Hoare
+
+variable {α : Type} {C : Type*} [SeqAlgebra C] [SeqTests C (Set α)] [Steps C α]
+  {p q r b : Set α} {c d : C}
+
+example : HTriple p c q ↔ (τ p : C) ⨾ c ≤ c ⨾ τ q := Iff.rfl
+
+example (h₁ : HTriple p c q) (h₂ : HTriple q d r) : HTriple p (c ⨾ d) r := h₁.seq h₂
+
+/-- A step meets every triple its relation justifies. -/
+example {r : Set (α × α)} (h : ∀ x ∈ r, x.1 ∈ p → x.2 ∈ q) : HTriple p (π r : C) q :=
+  htriple_step h
+
+/-- Choice among any set of commands: each must meet the triple. -/
+example {S : Set C} (h : ∀ c ∈ S, HTriple p c q) : HTriple p (sSup S) q := HTriple.choice h
+
+omit [Steps C α] in
+/-- Conditionals and loops are built from tests, choice and iteration, and their rules are
+derived, not assumed. -/
+theorem if_rule (h₁ : HTriple (p ⊓ b) c q) (h₂ : HTriple (p ⊓ bᶜ) d q) :
+    HTriple p (τ b ⨾ c ⊔ τ bᶜ ⨾ d) q :=
+  ((HTriple.test p b).seq h₁).sup ((HTriple.test p bᶜ).seq h₂)
+
+omit [Steps C α] in
+theorem while_rule (h : HTriple (p ⊓ b) c p) :
+    HTriple p (fiter (τ b ⨾ c) ⨾ τ bᶜ) (p ⊓ bᶜ) :=
+  ((HTriple.test p b).seq h).fiter.seq (HTriple.test p bᶜ)
+
+end Hoare
+
+section Examples
+
+variable {C : Type*} [SeqAlgebra C] [SeqTests C (Set ℕ)] [Steps C ℕ]
+
+/-- Choosing any even number, from infinitely many assignments, ends in an even number. -/
+example : HTriple Set.univ (⨆ k : ℕ, π (fnRel fun _ => 2 * k) : C) {n | n % 2 = 0} :=
+  HTriple.choice (by
+    rintro _ ⟨k, rfl⟩
+    exact htriple_fn fun _ _ => Nat.mul_mod_right 2 k)
+
+/-- Counting down to zero. -/
+example : HTriple (Set.univ : Set ℕ)
+    (fiter (τ {n | 0 < n} ⨾ π (fnRel (· - 1))) ⨾ τ {n | 0 < n}ᶜ : C) {n | n = 0} :=
+  (while_rule (htriple_fn fun _ _ => trivial)).conseq le_rfl fun n hn => by
+    simpa using hn.2
+
+end Examples
+
+/-! ## 3. Parallel composition and weak conjunction
+
+`c ∥ d` is a commutative monoid with unit `skip`, abort-strict. `c ⋒ d` does what both do,
+step by step, like `⊓`, except that an abort on either side survives: weak conjunction. It is a
+commutative idempotent monoid with unit `chaos` (anything but abort), and it is how
+specifications combine. The operators interact only through three exchange laws. -/
+
+section Concurrency
+
+variable {C : Type*} [RelyGuaranteeAlgebra C] (c c' d d' : C)
 
 example : c ∥ d = d ∥ c := par_comm c d
 example : skip ∥ c = c := skip_par c
 example : ⊤ ∥ c = ⊤ := abort_par c
-
-/-! ## Weak conjunction
-
-`c ⋒ d` does what both do, step by step, like `⊓`, except that if either aborts, so does the
-conjunction: weak, because abort is not cancelled by the other side. It is a commutative
-idempotent monoid with unit `chaos` (anything but abort). It is how specifications combine: a
-specification is a weak conjunction of a guarantee, a rely and a postcondition. -/
-
 example : c ⋒ c = c := conj_idem c
 example : chaos ⋒ c = c := chaos_conj c
 example : c ⋒ ⊤ = ⊤ := conj_abort c
-
-/-! ## Exchange laws
-
-The three operators interact only through interchange laws, one for each pair. -/
 
 example : (c ⋒ d) ∥ (c' ⋒ d') ≤ (c ∥ c') ⋒ (d ∥ d') := par_conj_exchange c c' d d'
 example : (c ∥ d) ⨾ (c' ∥ d') ≤ (c ⨾ c') ∥ (d ⨾ d') := seq_par_exchange c c' d d'
 example : (c ⋒ d) ⨾ (c' ⋒ d') ≤ (c ⨾ c') ⋒ (d ⨾ d') := seq_conj_exchange c c' d d'
 
-end Pure
+end Concurrency
 
-/-! ## Steps and tests
+/-! ## 4. Program and environment steps: rely-guarantee
 
-Over states `α`: a test `τ p` terminates where `p` holds (and is magic elsewhere); a program
-step `π r` and an environment step `ε r` each move the state along `r`. Every step of a run is
-taken either by the program or by its environment. `atom g r = π g ⊔ ε r` is one step of either
-kind. -/
+Every step of a run is taken by the program (`π r`) or by its environment (`ε r`);
+`atom g r = π g ⊔ ε r` is one step of either kind. A Hoare triple says nothing about the
+environment's steps, which can invalidate what the program established: this is what relies and
+guarantees describe. In `∥`, a program step of one thread is an environment step of the other;
+in `⋒`, both sides take the same step. -/
 
-section Steps
+section RelyGuarantee
 
 variable {α : Type} {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set α)] [SyncSteps C α]
   [InfiniteSync C α]
@@ -100,7 +154,6 @@ variable {α : Type} {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set α)] [Sy
 example : (skip : C) = iter (ε Set.univ) := skip_eq
 example : (chaos : C) = iter (atom Set.univ Set.univ) := chaos_eq_iter
 
-/-- In parallel, a program step of one thread is an environment step of the other. -/
 example (g₁ r₁ g₂ r₂ : Set (α × α)) :
     (atom g₁ r₁ : C) ∥ atom g₂ r₂ = atom ((g₁ ∩ r₂) ∪ (g₂ ∩ r₁)) (r₁ ∩ r₂) :=
   atom_par_atom g₁ r₁ g₂ r₂
@@ -108,17 +161,14 @@ example (g₁ r₁ g₂ r₂ : Set (α × α)) :
 /-- Two threads never take a program step at once. -/
 example (r s : Set (α × α)) : (π r : C) ∥ π s = ⊥ := par_step_step r s
 
-/-- In weak conjunction, both sides take the same step. -/
 example (g₁ r₁ g₂ r₂ : Set (α × α)) :
     (atom g₁ r₁ : C) ⋒ atom g₂ r₂ = atom (g₁ ∩ g₂) (r₁ ∩ r₂) :=
   atom_conj_atom g₁ r₁ g₂ r₂
 
-/-! ## Rely-guarantee specifications, as commands
-
-`rgSpec r g`: the program's steps are in `g` while the environment's are in `r`; once the
-environment breaks `r`, anything may happen (abort). It is a greatest fixed point. The guarantee
-and the rely are its two halves, and with a postcondition (`tspec q`: terminate, related to the
-start by `q`) they make the usual rely-guarantee quintuple, as one command `rgt r g q`. -/
+/-! `rgSpec r g`: the program's steps are in `g` while the environment's are in `r`; once the
+environment breaks `r`, anything may happen. The guarantee and the rely are its two halves, and
+with a postcondition (`tspec q`: terminate, related to the start by `q`) they make the
+rely-guarantee quintuple, as one command `rgt r g q`. -/
 
 example (r g : Set (α × α)) : (rgSpec r g : C) = nil ⊔ atom g r ⨾ rgSpec r g ⊔ ε rᶜ ⨾ ⊤ :=
   rgSpec_unfold r g
@@ -143,6 +193,6 @@ example (r : Set (α × α)) (c d : C) :
     rely r ⋒ ((rely r ⋒ c) ⨾ (rely r ⋒ d)) = rely r ⋒ (c ⨾ d) :=
   rely_conj_seq r c d
 
-end Steps
+end RelyGuarantee
 
 end Showcase.Algebra
