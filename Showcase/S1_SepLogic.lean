@@ -2,12 +2,23 @@ import SepAlg.LensLogic
 import SepAlg.Tactic
 
 /-!
-# 1. A general separation logic, with general tactics
+# 1. Separation logic for any state type, with no user input
 
-Assertions over *any* commutative partial monoid of resources form a quantale
-(`SepAlg.Assertion ρ`), so every connective of separation logic is a quantale operation and its
-laws are quantale lemmas: nothing is proved per application. Every state type has a canonical
-partial monoid of resources, so footprints come from the state itself, here from lenses.
+Separation logic usually needs a resource algebra designed for the application: a way to split
+the state into parts, and to own part of it (heaps with disjoint domains, fractional
+permissions, cameras in Iris). Here none is designed. For **any** state type `σ`:
+
+* the resources come from the state itself: a resource is the current state together with a
+  footprint, a set of updates closed under commutation (`SepAlg.closedResource σ`);
+* two resources separate exactly when their updates commute, so separation *falls out* of
+  commutation of updates rather than being encoded in the representation;
+* assertions over any such resources form a quantale (`SepAlg.Assertion`), so the frame rule,
+  sequencing and every connective's laws are proved once, for all state types.
+
+A footprint can be given by a lens, and any lawful lens will do. So reasoning can be as
+fine-grained as the updates allow, without changing how the state is represented: below, the
+bits of a single natural number are separately owned, and a program setting two of them is
+verified bit by bit, with no algebra of partial integers.
 
 The tactics are generic too. `sep_solve` is two tactics that know nothing about separation logic:
 `ac_cancel`, cancelling common factors of any monotone associative commutative operator, and
@@ -71,5 +82,57 @@ def prog : St → St := setTo yL 2 ∘ setTo xL 1
 theorem prog_spec : Triple ((xL ↦ₐ 0) * (yL ↦ₐ 0)) prog ((xL ↦ₐ 1) * (yL ↦ₐ 2)) :=
   ((triple_set xL 0 1).apply (R := (xL ↦ₐ 1) * (yL ↦ₐ 0)) (by sep_solve)).seq
     ((triple_set yL 0 2).apply (by sep_solve))
+
+/-! ### Bitwise separation on a single natural number
+
+The state is one `ℕ`. Each bit is a lens; distinct bits are independent because flipping one
+commutes with flipping another. That is all the user supplies: no resource algebra for integers,
+no representation of partial ownership. -/
+
+/-- Set bit `i` of `n` to `b`: flip it if it differs. -/
+def setBit (i n : ℕ) (b : Bool) : ℕ := if n.testBit i = b then n else n ^^^ 2 ^ i
+
+theorem testBit_setBit (i j n : ℕ) (b : Bool) :
+    (setBit i n b).testBit j = if j = i then b else n.testBit j := by
+  unfold setBit
+  split_ifs with h hj hj <;> simp_all [Nat.testBit_xor, Nat.testBit_two_pow]
+  all_goals grind
+
+/-- The lens onto bit `i`. -/
+def bitL (i : ℕ) : LawfulLens ℕ Bool where
+  get n := n.testBit i
+  set := setBit i
+  get_set n b := by simp [testBit_setBit]
+  set_get n := by simp [setBit]
+  set_set n b b' := Nat.eq_of_testBit_eq fun j => by
+    simp only [testBit_setBit]
+    split_ifs <;> rfl
+
+/-- Updates of different bits commute. -/
+theorem bitL_independent {i j : ℕ} (h : i ≠ j) : Independent (bitL i) (bitL j) :=
+  fun g g' n => Nat.eq_of_testBit_eq fun k => by
+    simp only [Lens.over, bitL, testBit_setBit]
+    split_ifs <;> simp_all
+
+/-- Set bits 0 and 3. -/
+def setBits : ℕ → ℕ := setTo (bitL 3) true ∘ setTo (bitL 0) true
+
+/-- Verified bit by bit: each update is specified on its own bit, and applied in the larger
+context. -/
+theorem setBits_spec :
+    Triple ((bitL 0 ↦ₐ false) * (bitL 3 ↦ₐ false)) setBits
+      ((bitL 0 ↦ₐ true) * (bitL 3 ↦ₐ true)) :=
+  ((triple_set (bitL 0) false true).apply (R := (bitL 0 ↦ₐ true) * (bitL 3 ↦ₐ false))
+      (by sep_solve)).seq
+    ((triple_set (bitL 3) false true).apply (by sep_solve))
+
+/-- The precondition is not vacuous: the two bits separate, because their updates commute. -/
+example : ∃ r, ((bitL 0 ↦ₐ false) * (bitL 3 ↦ₐ false)) r :=
+  ⟨_, pt_sep_satisfiable (bitL_independent (by decide)) false false⟩
+
+/-- And the triple is about actual runs of the program on numbers. -/
+example {n : ℕ} (hn : n ∈ embed ((bitL 0 ↦ₐ false) * (bitL 3 ↦ₐ false))) :
+    setBits n ∈ embed ((bitL 0 ↦ₐ true) * (bitL 3 ↦ₐ true)) :=
+  setBits_spec.sound hn
 
 end Showcase.SepLogic
