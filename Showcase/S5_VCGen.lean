@@ -96,8 +96,8 @@ example (n amt : ℕ) : ⦃ fun s => s = n ⦄ (withdraw amt : ExceptT String (S
 /-! ### By `rg_vcgen`, in `Comp`
 
 The same programs, at `Comp`, where each state operation is one atomic step on a shared counter
-(the instance of §4). Specified `alone q`, nobody else acts and nothing is promised to others
-(rely `Set.diagonal`, guarantee `Set.univ`), and the claims are those above: the postcondition
+(the instance of §4). Specified `atspec q`, that is `alone ⋒ tspec q`, under the rely `alone`
+that nobody else changes the state, the claims are those above: the postcondition
 `q` relates the initial state to the final one directly, so no ghost variable is needed. -/
 
 section SameClaims
@@ -105,17 +105,17 @@ section SameClaims
 variable {C : Type} [RelyGuaranteeAlgebra C] [Tests C (Set ℕ)] [SyncSteps C ℕ]
 
 example : (addFour : Comp C Unit) ≤
-    Comp.spec fun _ => alone {x | x.2 = x.1 + 4} := by
+    Comp.spec fun _ => atspec {x | x.2 = x.1 + 4} := by
   rg_vcgen with grind
 
 example (k : ℕ) : (addTwos k : Comp C Unit) ≤
-    Comp.spec fun _ => alone {x | x.2 = x.1 + 2 * k} := by
-  rg_vcgen [fun suf _ _ => alone {x | x.2 = x.1 + 2 * suf.length}]
+    Comp.spec fun _ => atspec {x | x.2 = x.1 + 2 * k} := by
+  rg_vcgen [fun suf _ _ => atspec {x | x.2 = x.1 + 2 * suf.length}]
     with grind
 
 /-- An exception is a result, matched on by the postcondition. -/
 example (amt : ℕ) : ((withdraw amt : ExceptT String (Comp C) Unit).run : Comp C _) ≤
-    Comp.spec fun r => alone
+    Comp.spec fun r => atspec
       (match r with
         | .ok _ => {x | amt ≤ x.1 ∧ x.2 = x.1 - amt}
         | .error _ => {x | x.1 < amt ∧ x.2 = x.1}) := by
@@ -234,7 +234,7 @@ theorem bump_le (j : Bool) :
 /-- In parallel, both counters go up by one: `rg_vcgen` applies the rely-guarantee rule, using
 each thread's specification. -/
 theorem both_le :
-    (both : Comp C Unit) ≤ Comp.spec fun _ => alone
+    (both : Comp C Unit) ≤ Comp.spec fun _ => atspec
       {x | x.2 false = x.1 false + 1 ∧ x.2 true = x.1 true + 1} := by
   rg_vcgen
   exact fun _ _ h => h
