@@ -24,7 +24,8 @@ universe u
 
 namespace Showcase.Programs
 
-open RGAlgebra SeqAlgebra RelyGuaranteeAlgebra Steps SepRG Optics SepAlg.LensRes
+open RGAlgebra SeqAlgebra RelyGuaranteeAlgebra Steps SepRG SepAlg Optics SepAlg.LensRes
+  SepAlg.PointedResource
 
 /-! ## 1. Programs in `Comp`: variables, control flow, threads -/
 
@@ -45,9 +46,8 @@ end CompPrograms
 /-! ### Variables, reduced to commands
 
 The state is opaque: a variable is any lawful lens onto part of it, and reading and writing go
-through the lens. So a program says nothing about how the state is laid out; it needs only
-lenses for the variables it uses, and, where it relies on them being distinct, that their
-updates commute (`Independent`).
+through the lens. A program says nothing about how the state is laid out; it needs only lenses
+for the variables it uses.
 
 A program reduces to commands mechanically: the runs returning `n` are a term of the algebra in
 which
@@ -74,19 +74,6 @@ theorem read_bind_ret {α β γ : Type} [SeqTests C (Set α)] (f : α → β) (k
     (g : γ) : (Comp.read f >>= k).ret g = ⨆ b, τ {s | f s = b} ⨾ (k b).ret g :=
   bot_sup_eq _
 
-/-- Writing `y` leaves an independent `x` as it was. -/
-theorem get_set_of_independent {a b : Type} {x : LawfulLens σ a} {y : LawfulLens σ b}
-    (h : Independent x y) (s : σ) (v : b) : x.get (y.set s v) = x.get s := by
-  have := congrArg x.get (h (fun _ => x.get s) (fun _ => v) s)
-  simp only [Lens.over, x.get_set, x.set_get] at this
-  exact this.symm
-
-theorem get_set_of_independent' {a b : Type} {x : LawfulLens σ a} {y : LawfulLens σ b}
-    (h : Independent x y) (s : σ) (v : a) : y.get (x.set s v) = y.get s := by
-  have := congrArg y.get (h (fun _ => v) (fun _ => y.get s) s)
-  simp only [Lens.over, y.get_set, y.set_get] at this
-  exact this
-
 /-- Add `x` into `y`, set `x` to zero, and return the new `y`. -/
 noncomputable def moveInto (x y : LawfulLens σ ℕ) : Comp C ℕ := do
   let a ← readV x
@@ -102,14 +89,32 @@ example (x y : LawfulLens σ ℕ) (n : ℕ) : (moveInto x y : Comp C ℕ).ret n 
   simp only [moveInto, readV, writeV, Comp.pstep, read_bind_ret, Comp.cmd_bind_ret]
   rfl
 
-/-- Its specification, with no interference, for any two independent variables. -/
-example (x y : LawfulLens σ ℕ) (h : Independent x y) : (moveInto x y : Comp C ℕ) ≤
-    Comp.spec fun n => rgt (Set.diagonal σ) Set.univ
-      {p | n = x.get p.1 + y.get p.1 ∧ x.get p.2 = 0 ∧ y.get p.2 = n} := by
+/-! ### Specifications in separation logic
+
+The specification needs the two variables to be separate, and says so in separation logic:
+`x ↦ a ∗ y ↦ b`. Nothing about the lenses is assumed. `sl_vcgen` proves it, the separating
+conjunction keeping track of what each write leaves alone. -/
+
+theorem moveInto_sl (x y : LawfulLens σ ℕ) (a b : ℕ) :
+    SLTriple (Set.diagonal σ) Set.univ ((x ↦ₐ a) * (y ↦ₐ b)) (moveInto x y : Comp C ℕ)
+      fun n => ⌜n = b + a⌝ * ((x ↦ₐ 0) * (y ↦ₐ (b + a))) := by
   unfold moveInto readV writeV
-  rg_vcgen
-  intro s
-  simp [get_set_of_independent' h, Nat.add_comm]
+  sl_vcgen
+
+/-- The precondition can hold: when updates of `x` and `y` commute, some state satisfies it.
+(When they do not, `x ↦ a ∗ y ↦ b` describes no state at all.) -/
+example (x y : LawfulLens σ ℕ) (h : Independent x y) (a b : ℕ) (s₀ : σ) :
+    ∃ s, s ∈ (embed ((x ↦ₐ a) * (y ↦ₐ b)) : Set σ) :=
+  ⟨_, _, pt_sep_satisfiable h a b, s₀, rfl⟩
+
+/-- So it works as a precondition given by a test: from the states where `x` holds `a` and `y`
+holds `b`, separately, `moveInto` ends where `x` is `0` and `y` is `a + b`. -/
+example (x y : LawfulLens σ ℕ) (a b : ℕ) :
+    Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b)))
+      (moveInto x y : Comp C ℕ)
+      fun n => embed (⌜n = b + a⌝ * ((x ↦ₐ 0) * (y ↦ₐ (b + a))) * 1) :=
+  (moveInto_sl x y a b).rgTriple subset_rfl subset_rfl (stableFrame_of_subset_diagonal subset_rfl)
+    (mul_one _).symm
 
 /-! ### Control flow -/
 
@@ -149,58 +154,49 @@ example (x : LawfulLens σ ℕ) :
 
 /-- Move units from `x` to `y`, `k` times. -/
 noncomputable def transfer (x y : LawfulLens σ ℕ) (k : ℕ) : Comp C Unit := do
-  for _ in [0:k] do
+  for _ in List.range k do
     let a ← readV x
     if 0 < a then
       writeV x (a - 1)
       let b ← readV y
       writeV y (b + 1)
 
-/-- With no interference, the total is kept, by an invariant of the loop. -/
-example (x y : LawfulLens σ ℕ) (h : Independent x y) (k : ℕ) : (transfer x y k : Comp C Unit) ≤
-    Comp.spec fun _ => rgt (Set.diagonal σ) Set.univ
-      {p | x.get p.2 + y.get p.2 = x.get p.1 + y.get p.1} := by
+/-- The total is kept: the invariant says so, of the separate variables. -/
+example (x y : LawfulLens σ ℕ) (a b k : ℕ) :
+    SLTriple (Set.diagonal σ) Set.univ ((x ↦ₐ a) * (y ↦ₐ b)) (transfer x y k : Comp C Unit)
+      fun _ => ⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b')) := by
   unfold transfer readV writeV
-  rg_vcgen [fun _ _ _ => rgt (Set.diagonal σ) Set.univ
-    {p : σ × σ | x.get p.2 + y.get p.2 = x.get p.1 + y.get p.1}]
-  case step =>
-    intro s hs s' hs'
-    rw [hs']
-    simp only [LawfulLens.get_set, get_set_of_independent h, get_set_of_independent' h]
-    omega
+  sl_vcgen [fun _ _ => ⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b'))]
 
 /-! ### Threads -/
 
 /-- A thread bumping a variable it owns: it relies on the variable staying, and only increases
 it. -/
 @[rg_spec]
-theorem bump_le (x : LawfulLens σ ℕ) : (Comp.pstep (lensWrite x (· + 1)) : Comp C Unit) ≤
-    Comp.spec fun _ => rgt (lensFixed x) (lensMoves x (· ≤ ·)) {p | x.get p.2 = x.get p.1 + 1} := by
-  rg_vcgen
-  intro s t (h₁ : x.get t = x.get s) u (h₂ : x.get u = x.get (x.set t (x.get t + 1)))
-  rw [h₂, x.get_set, h₁]
+theorem bump_sl (x : LawfulLens σ ℕ) (n : ℕ) :
+    SLTriple (lensFixed x) (lensMoves x (· ≤ ·)) (x ↦ₐ n)
+      (Comp.pstep (lensWrite x (· + 1)) : Comp C Unit) fun _ => x ↦ₐ (n + 1) := by
+  sl_vcgen
 
-/-- Two threads, each bumping its own variable: both go up by one. The rely-guarantee
-conditions hold because the variables are independent. -/
-example [InfiniteSync C σ] (x y : LawfulLens σ ℕ) (h : Independent x y) :
-    (do let _ ← Comp.par (Comp.pstep (lensWrite x (· + 1))) (Comp.pstep (lensWrite y (· + 1)))
-        pure () : Comp C Unit) ≤
-    Comp.spec fun _ => rgt (Set.diagonal σ) Set.univ
-      {p | x.get p.2 = x.get p.1 + 1 ∧ y.get p.2 = y.get p.1 + 1} := by
-  rg_vcgen
-  case rely =>
-    rintro ⟨s, t⟩ (hd | ⟨b, -, ht⟩)
-    · obtain rfl : s = t := hd
+/-- Two threads, each bumping its own variable. Their rely conditions, that each thread's moves
+leave the other's variable alone, are what independence of the lenses says. -/
+example [InfiniteSync C σ] (x y : LawfulLens σ ℕ) (h : Independent x y) (a b : ℕ) :
+    SLTriple (Set.diagonal σ) Set.univ ((x ↦ₐ a) * (y ↦ₐ b))
+      (do let _ ← Comp.par (Comp.pstep (lensWrite x (· + 1))) (Comp.pstep (lensWrite y (· + 1)))
+          pure () : Comp C Unit)
+      fun _ => (x ↦ₐ (a + 1)) * (y ↦ₐ (b + 1)) := by
+  sl_vcgen
+  all_goals
+    rintro ⟨s, t⟩ (hd | ⟨c, -, ht⟩)
+    · obtain rfl : s = t := hrely hd
       rfl
-    · obtain rfl : t = y.set s b := ht
-      exact get_set_of_independent h s b
-  case rely =>
-    rintro ⟨s, t⟩ (hd | ⟨b, -, ht⟩)
-    · obtain rfl : s = t := hd
-      rfl
-    · obtain rfl : t = x.set s b := ht
-      exact get_set_of_independent' h s b
-  case vc => exact fun _ _ h => h
+    · dsimp only at ht
+      subst ht
+      first
+        | exact (by simpa [Lens.over] using (congrArg x.get (h (fun _ => x.get s) (fun _ => c) s)).symm :
+            x.get (y.set s c) = x.get s)
+        | exact (by simpa [Lens.over] using congrArg y.get (h (fun _ => c) (fun _ => y.get s) s) :
+            y.get (x.set s c) = y.get s)
 
 end Variables
 
