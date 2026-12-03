@@ -1,0 +1,49 @@
+# sep_alg showcase
+
+Small, self-contained examples of where the `sep_alg` formalisation stands. Each file opens with
+a short explanation and builds against the main development, so every example is checked.
+
+| File | Shows |
+| --- | --- |
+| `Showcase/S1_SepLogic.lean` | A separation logic for **any** resource algebra: assertions form a quantale, so the laws are proved once. Generic tactics (`ac_cancel`, `residuate`) give `sep_solve`. A record program verified field by field, footprints from lenses. |
+| `Showcase/S2_Algebra.lean` | The rely-guarantee algebra as a Lean class: programs and specifications in one lattice, refinement as `≤`. Specifications are commands (`rgt r g q = guar g ⋒ rely r ⋒ tspec q`); the parallel rule is a refinement between specifications. |
+| `Showcase/S3_Model.lean` | A model built from observations (`Obs`). Runs instantiate every class: the algebra, steps, and maps between state types. Another baseline semantics needs only the properties `IndexedObs`, `StepObs`, `CompleteSteps`. The model tells total from partial correctness. |
+| `Showcase/S4_Programs.lean` | Monadic programs as commands (`Comp`): a lawful monad, so `do`, `StateT` and `ExceptT` just work. A freer monad embedded by a monad morphism (`RGInterp`). A program written once against an effect interface, proved at `Comp` and run in `IO`. |
+| `Showcase/S5_VCGen.lean` | `rg_vcgen`: straight-line code, loops with invariants, and two threads in parallel each owning a counter, proved by the rely-guarantee rule and then run in `IO`. |
+| `Showcase/S6_DataRefinement.lean` | Data refinement of encapsulated data. A functional coupling: `dr_vcgen` on a hidden counter, with two threads inside the block, and thread-by-thread refinement of a parallel program by a parallel program (`CoupledRef`). A truly relational coupling (parity, a function in neither direction) by the block-level rule. |
+
+## Building
+
+The project depends on a checkout of the main development next to it, and shares its build and
+its Mathlib:
+
+```
+work/
+  sep_alg_formalisation/   -- built with `lake build`
+  sep_alg_showcase/        -- this repository
+```
+
+```sh
+cd sep_alg_showcase
+lake build
+```
+
+## Where things live in the main development
+
+- Separation logic: `SepAlg/Logic.lean`, `SepAlg/Tactic.lean`; on programs over lenses,
+  `SepRG` with `sl_vcgen`.
+- The algebra: `RGAlgebra/Basic.lean` (axioms), `RGAlgebra/RGSpec.lean` (rely-guarantee
+  specifications).
+- The model: `Obs/` (`Obs/Run.lean` for runs, `Obs/RGA.lean` for the instance).
+- Programs: `RGAlgebra/Comp.lean`, `RGAlgebra/RGInterp.lean`, `RGAlgebra/World.lean`.
+- Verification conditions: `RGAlgebra/RGVCGen.lean`.
+- Data refinement: `RGAlgebra/DataReif.lean`, `RGAlgebra/CoupledRef.lean`, and the design notes
+  in `docs/DataRefinement.md`.
+
+## Limits worth stating
+
+- Thread-by-thread refinement (`CoupledRef`) quantifies over every abstract trajectory that stays
+  coupled, so it is exact for retrieve functions and ghost state, not relational couplings; those
+  are handled at the level of the whole block. Program-against-program refinement is lockstep,
+  one concrete step per abstract step.
+- The separation logic of `SepAlg` has no step-indexing, higher-order ghost state or invariants.

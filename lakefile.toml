@@ -1,0 +1,16 @@
+name = "showcase"
+version = "0.1.0"
+defaultTargets = ["Showcase"]
+packagesDir = "../sep_alg_formalisation/.lake/packages"
+
+[leanOptions]
+pp.unicode.fun = true
+relaxedAutoImplicit = false
+maxSynthPendingDepth = 3
+
+[[require]]
+name = "sep_alg"
+path = "../sep_alg_formalisation"
+
+[[lean_lib]]
+name = "Showcase"
