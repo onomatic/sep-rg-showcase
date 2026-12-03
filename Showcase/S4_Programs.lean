@@ -316,12 +316,11 @@ theorem decOrFail_run : (decOrFail : OptionT (Comp C) ℕ).run =
     OptionT.run_pure, pure_bind, apply_ite OptionT.run, optionT_run_monadLift, comp_get, comp_set,
     bind_assoc, Option.elim_some, Option.elim_none]
 
-/-- So it is proved like any program: failing leaves the counter at zero, and succeeding
-returns the decremented counter. -/
+/-- And it is proved as it is, `rg_vcgen` taking `OptionT` down to `Comp`: failing leaves the
+counter at zero, and succeeding returns the decremented counter. -/
 example : ((decOrFail : OptionT (Comp C) ℕ).run : Comp C (Option ℕ)) ≤
     Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ
       {p | (r = none → p.1 = 0 ∧ p.2 = 0) ∧ (∀ k, r = some k → p.1 = k + 1 ∧ p.2 = k)} := by
-  rw [decOrFail_run]
   rg_vcgen with grind
 
 end StateOps
