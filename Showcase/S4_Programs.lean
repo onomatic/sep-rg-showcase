@@ -267,6 +267,9 @@ noncomputable instance : MonadStateOf ℕ (Comp C) where
 
 @[rg_unfold] theorem comp_get : (get : Comp C ℕ) = Comp.read id := rfl
 
+@[rg_unfold] theorem comp_set (n : ℕ) :
+    (set n : Comp C PUnit) = Comp.atomic fun _ => (PUnit.unit, n) := rfl
+
 @[rg_unfold] theorem comp_modify (f : ℕ → ℕ) :
     (modify f : Comp C PUnit) = Comp.atomic fun n => (PUnit.unit, f n) := rfl
 
@@ -274,6 +277,51 @@ noncomputable instance : MonadStateOf ℕ (Comp C) where
 example : (tickTwice : Comp C ℕ) ≤
     Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ {x | r = x.1 + 2 ∧ x.2 = r} := by
   unfold tickTwice
+  rg_vcgen with grind
+
+/-! ### `OptionT` over the state monad: short-circuiting, not abort
+
+`Option` alone is carried into `Comp` with failure as abort. `OptionT` is different: it adds
+failure *on top of* another monad, threading an `Option` through the results, so a failure skips
+the rest and returns `none`. Over a monad that reduces to `Comp`, here one with Lean's state
+operations, the code keeps those short-circuiting semantics: it reduces to a `Comp` program that
+returns `none` where it failed, and nothing aborts. -/
+
+/-- Decrement the counter and return its new value, failing (and leaving it) at zero. -/
+def decOrFail {m : Type → Type u} [Monad m] [MonadStateOf ℕ m] : OptionT m ℕ := do
+  let n ← (get : m ℕ)
+  if n = 0 then failure
+  (set (n - 1) : m PUnit)
+  pure (n - 1)
+
+/-- It runs, in `OptionT` over `StateM`: from `0` it fails, from `3` it returns `2`. -/
+example : ((decOrFail : OptionT (StateM ℕ) ℕ).run.run' 0, (decOrFail : OptionT (StateM ℕ) ℕ).run.run' 3) =
+    (none, some 2) := rfl
+
+omit [Tests C (Set ℕ)] [SyncSteps C ℕ] in
+/-- A lifted program succeeds with its result. -/
+theorem optionT_run_monadLift {α : Type} (x : Comp C α) :
+    (monadLift x : OptionT (Comp C) α).run = x >>= fun a => pure (some a) := rfl
+
+/-- In `OptionT` over `Comp`, it is a `Comp` program: the failure is a branch returning `none`,
+and the write after it is skipped. -/
+theorem decOrFail_run : (decOrFail : OptionT (Comp C) ℕ).run =
+    (do
+      let n ← Comp.read id
+      if n = 0 then pure none
+      else do
+        Comp.atomic fun _ => ((), n - 1)
+        pure (some (n - 1)) : Comp C (Option ℕ)) := by
+  simp only [decOrFail, liftM, OptionT.run_bind, Option.elimM, OptionT.run_failure,
+    OptionT.run_pure, pure_bind, apply_ite OptionT.run, optionT_run_monadLift, comp_get, comp_set,
+    bind_assoc, Option.elim_some, Option.elim_none]
+
+/-- So it is proved like any program: failing leaves the counter at zero, and succeeding
+returns the decremented counter. -/
+example : ((decOrFail : OptionT (Comp C) ℕ).run : Comp C (Option ℕ)) ≤
+    Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ
+      {p | (r = none → p.1 = 0 ∧ p.2 = 0) ∧ (∀ k, r = some k → p.1 = k + 1 ∧ p.2 = k)} := by
+  rw [decOrFail_run]
   rg_vcgen with grind
 
 end StateOps
