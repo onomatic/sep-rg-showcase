@@ -17,9 +17,11 @@ because their monad reduces to commands. They need not be written with the algeb
    is one atomic step.
 3. **Talking to the outside world.** Code that reads input and writes output is written against
    a free monad of those interactions. One interpretation runs it in `IO`, on standard input and
-   output; a monad morphism into `Comp` gives it its semantics, on a model of the world in which
-   the rest of the world is the environment of rely-guarantee. The same program term is run, and
-   proved.
+   output, or on files; a monad morphism into `Comp` gives it its semantics, on a model of the
+   world in which the rest of the world is the environment of rely-guarantee. The same program
+   term is run, and proved. Writing a file and reading it back returns what was written, proved
+   under the rely that nobody else writes the file; two threads, each with its own file, are
+   proved one at a time and run in parallel.
 -/
 
 universe u
@@ -383,6 +385,17 @@ def Freer.foldM {m : Type → Type u} [Monad m] (h : {β : Type} → F β → m 
   | .pure a => Pure.pure a
   | .op o c => h o >>= fun b => (c b).foldM h
 
+/-- Interpreting is a monad morphism, whatever the operations mean. -/
+theorem Freer.foldM_bind {m : Type → Type u} [Monad m] [LawfulMonad m]
+    (h : {β : Type} → F β → m β) {α β : Type} (x : Freer F α) (f : α → Freer F β) :
+    (x >>= f).foldM h = x.foldM h >>= fun a => (f a).foldM h := by
+  induction x with
+  | pure a => exact (pure_bind (m := m) a fun a => (f a).foldM h).symm
+  | op o c ih =>
+    change (h o >>= fun b => ((c b).bind f).foldM h) = (h o >>= fun b => (c b).foldM h) >>= _
+    rw [bind_assoc]
+    exact congrArg _ (funext ih)
+
 /-! ### The interactions, and a program -/
 
 /-- Line-based console interaction. -/
@@ -453,22 +466,12 @@ noncomputable def Console.inComp {β : Type} : Console β → Comp C β
 noncomputable def inComp {α : Type} (x : Freer Console α) : Comp C α :=
   x.foldM (m := Comp C) fun o => Console.inComp o
 
-theorem inComp_bind {α β : Type} (x : Freer Console α) (f : α → Freer Console β) :
-    inComp (C := C) (x >>= f) = inComp x >>= fun a => inComp (f a) := by
-  induction x with
-  | pure a => exact (pure_bind (f := fun a => inComp (C := C) (f a)) a).symm
-  | op o c ih =>
-    change (Console.inComp o >>= fun b => inComp (C := C) ((c b).bind f)) =
-      (Console.inComp o >>= fun b => inComp (c b)) >>= _
-    rw [bind_assoc]
-    exact congrArg _ (funext ih)
-
 /-- The interpretation into `Comp` is a monad morphism, so `rg_vcgen` takes it through the
 program's binds. -/
 noncomputable instance : RGInterp (Freer Console) C where
   interp := inComp
   interp_pure _ := rfl
-  interp_bind := inComp_bind
+  interp_bind := Freer.foldM_bind _
 
 @[rg_unfold] theorem interp_readLine :
     RGInterp.interp (C := C) readLine = Console.inComp .readLine :=
@@ -510,5 +513,151 @@ example : RGInterp.interp (C := C) greet ≤
   rg_vcgen with grind [world, answer, World.take]
 
 end Semantics
+
+/-! ### Files shared with other processes
+
+Write a file and read it back, and you get what you wrote, unless someone else wrote the file in
+between. The program alone cannot know that nobody did: it is a fact about the rest of the
+system, and rely-guarantee is where it is stated. The program *relies* on nobody else writing its
+file, and *guarantees* to write no other. Under that rely, the round trip returns what was
+written.
+
+Two programs side by side, each with its own file, then meet each other's rely by their
+guarantees, so both round trips hold at once, proved one thread at a time. Were both to write the
+same file, neither rely would hold, and the round trip could not be proved: rightly, since it can
+fail.
+
+| interaction | in `IO` | in `Comp` |
+| --- | --- | --- |
+| `readFile p` | `IO.FS.readFile p` | one atomic step: the contents of `p` |
+| `writeFile p s` | `IO.FS.writeFile p s` | one atomic step: `p` now contains `s` |
+| two programs side by side | each in its own task (`IO.asTask`) | parallel composition, `Comp.par` |
+-/
+
+/-- Whole files, by path. -/
+inductive Files : Type → Type where
+  | read : String → Files String
+  | write : String → String → Files Unit
+
+def readFile (path : String) : Freer Files String := Freer.lift (.read path)
+def writeFile (path contents : String) : Freer Files Unit := Freer.lift (.write path contents)
+
+/-- Write a file, then read it back. -/
+def roundTrip (path contents : String) : Freer Files String := do
+  writeFile path contents
+  readFile path
+
+/-! #### In `IO`: it runs, on real files, in two tasks at once -/
+
+def Files.inIO {β : Type} : Files β → IO β
+  | .read p => IO.FS.readFile p
+  | .write p s => IO.FS.writeFile p s
+
+/-- Two programs side by side, the first in its own task. -/
+def sideBySide {α β : Type} (x : IO α) (y : IO β) : IO (α × β) := do
+  let t ← IO.asTask x
+  let b ← y
+  let a ← IO.ofExcept (← IO.wait t)
+  pure (a, b)
+
+/-- info: (apples, pears) -/
+#guard_msgs in
+#eval show IO Unit from do
+  IO.FS.createDirAll ".lake/demo"
+  let r ← sideBySide ((roundTrip ".lake/demo/a.txt" "apples").foldM Files.inIO)
+    ((roundTrip ".lake/demo/b.txt" "pears").foldM Files.inIO)
+  IO.println r
+
+/-! #### In `Comp`: it is proved, one thread at a time -/
+
+/-- The file system: what each path contains. -/
+abbrev Disk := String → String
+
+section FileSemantics
+
+variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set Disk)] [SyncSteps C Disk]
+
+noncomputable def Files.inComp {β : Type} : Files β → Comp C β
+  | .read p => Comp.atomic fun d => (d p, d)
+  | .write p s => Comp.atomic fun d => ((), Function.update d p s)
+
+noncomputable instance : RGInterp (Freer Files) C where
+  interp x := x.foldM (m := Comp C) fun o => Files.inComp o
+  interp_pure _ := rfl
+  interp_bind := Freer.foldM_bind _
+
+@[rg_unfold] theorem interp_readFile (p : String) :
+    RGInterp.interp (C := C) (readFile p) = Comp.atomic fun d => (d p, d) :=
+  bind_pure (Files.inComp (C := C) (.read p))
+
+@[rg_unfold] theorem interp_writeFile (p s : String) :
+    RGInterp.interp (C := C) (writeFile p s) =
+      Comp.atomic fun d => ((), Function.update d p s) :=
+  bind_pure (Files.inComp (C := C) (.write p s))
+
+/-- The rely: nobody else writes `path`. -/
+def untouched (path : String) : Set (Disk × Disk) := {x | x.2 path = x.1 path}
+
+/-- The guarantee: only `path` is written. -/
+def onlyWrites (path : String) : Set (Disk × Disk) := {x | ∀ q, q ≠ path → x.2 q = x.1 q}
+
+instance (path : String) : SetRel.IsRefl (untouched path) := ⟨fun _ => rfl⟩
+instance (path : String) : SetRel.IsTrans (untouched path) :=
+  ⟨fun _ _ _ (h₁ : _ = _) (h₂ : _ = _) => h₂.trans h₁⟩
+
+/-- One thread: relying on nobody else writing its file, and writing no other, it reads back
+what it wrote, and leaves it there. -/
+theorem roundTrip_le (path contents : String) :
+    RGInterp.interp (C := C) (roundTrip path contents) ≤
+      Comp.spec fun r => rgt (untouched path) (onlyWrites path)
+        {x | r = contents ∧ x.2 path = contents} := by
+  rg_vcgen
+  case guar =>
+    -- The read writes nothing.
+    rintro ⟨a, b⟩ (h | h) q -
+    · obtain rfl : a = b := h
+      rfl
+    · obtain rfl : b = a := h
+      rfl
+  case guar =>
+    -- The write writes only `path`.
+    rintro ⟨a, b⟩ (h | h) q hq
+    · obtain rfl : a = b := h
+      rfl
+    · obtain rfl : b = Function.update a path contents := h
+      exact Function.update_of_ne hq _ _
+  case vc =>
+    -- The write, then the read, each between steps of the rest of the world.
+    rintro s _ y ⟨-, y₂, ⟨y₁, -, hw⟩, h₂⟩ a z ⟨-, z₂, ⟨z₁, k₁, hr⟩, k₂⟩
+    obtain rfl : Function.update y₁ path contents = y₂ := (Prod.mk.inj hw).2
+    obtain ⟨rfl, rfl⟩ : z₁ path = a ∧ z₁ = z₂ := Prod.mk.inj hr
+    change y path = Function.update y₁ path contents path at h₂
+    change z₁ path = y path at k₁
+    change z path = z₁ path at k₂
+    rw [Function.update_self] at h₂
+    exact ⟨k₁.trans h₂, k₂.trans (k₁.trans h₂)⟩
+
+variable [InfiniteSync C Disk]
+
+/-- Two threads side by side, on different files: each one's guarantee gives the other its rely,
+so both round trips hold, relying only on nobody else writing either file. -/
+theorem roundTrips_le :
+    Comp.par (RGInterp.interp (C := C) (roundTrip "a.txt" "apples"))
+        (RGInterp.interp (C := C) (roundTrip "b.txt" "pears")) ≤
+      Comp.spec fun r => rgt (untouched "a.txt" ∩ untouched "b.txt")
+        (onlyWrites "a.txt" ∪ onlyWrites "b.txt")
+        {x | r = ("apples", "pears") ∧ x.2 "a.txt" = "apples" ∧ x.2 "b.txt" = "pears"} := by
+  refine (Comp.par_le_spec_rgt (roundTrip_le _ _) (roundTrip_le _ _) ?_ ?_).trans
+    (Comp.spec_mono fun r => rgt_mono ?_)
+  · rintro x (h | h)
+    · exact h.1
+    · exact h "a.txt" (by decide)
+  · rintro x (h | h)
+    · exact h.2
+    · exact h "b.txt" (by decide)
+  · rintro x ⟨⟨h₁, h₂⟩, h₃, h₄⟩
+    exact ⟨Prod.ext h₁ h₃, h₂, h₄⟩
+
+end FileSemantics
 
 end Showcase.Programs
