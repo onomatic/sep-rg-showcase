@@ -15,9 +15,11 @@ because their monad reduces to commands. They need not be written with the algeb
    (`RGAlgebra.RGInterp`): failure becomes abort. Code written for the state monad, using Lean's
    own `get` and `modify`, runs in `StateM` and is verified in `Comp`, where each state operation
    is one atomic step.
-3. **`IO`.** Code meant to run is written against a free monad of its operations. One
-   interpretation runs it in `IO`; a monad morphism into `Comp` gives it its semantics. The same
-   program term is run, and proved.
+3. **Talking to the outside world.** Code that reads input and writes output is written against
+   a free monad of those interactions. One interpretation runs it in `IO`, on standard input and
+   output; a monad morphism into `Comp` gives it its semantics, on a model of the world in which
+   the rest of the world is the environment of rely-guarantee. The same program term is run, and
+   proved.
 -/
 
 universe u
@@ -325,26 +327,35 @@ example : ((decOrFail : OptionT (Comp C) ℕ).run : Comp C (Option ℕ)) ≤
 
 end StateOps
 
-/-! ## 3. `IO`, through a free monad
+/-! ## 3. Talking to the outside world
 
-**The problem.** `IO`'s primitives are opaque: Lean gives them no meaning, so there is no monad
-morphism from `IO` into `Comp`, and a program written in `IO` cannot be verified as it stands.
+**The problem.** Real programs read input and write output, in `IO`. `IO`'s primitives are
+opaque: Lean gives them no meaning, so there is no monad morphism from `IO` into `Comp`, and a
+program written in `IO` cannot be verified as it stands.
 
-**The approach.** Write the program against its *operations*, as data: a free monad over a type
-of operations. The code looks as it would in `IO`. Then give each operation two meanings, one in
-`IO` (what it does) and one in `Comp` (the step it takes on the state). Because the monad is
-free, each extends to the whole program, by structural recursion: one interpretation runs it,
-the other gives it its semantics. Both start from the same term, so the program that runs is
-the program that is proved.
+**The approach.** Write the program against the *interactions* it has with the world, as data: a
+free monad over a type of operations, here reading a line and writing a line. The code looks as
+it would in `IO`. Each operation then gets two meanings:
+
+* in `IO`, what it does: standard input and output;
+* in `Comp`, the step it takes on a model of the world: a stream of input lines still to be read,
+  and the trace of lines written so far.
+
+Because the monad is free, each extends to the whole program, by structural recursion: one
+interpretation runs it, the other gives it its semantics. Both start from the same term, so the
+program that runs is the program that is proved.
 
 | operation | in `IO` | in `Comp` |
 | --- | --- | --- |
-| `incr` | `ref.modify (· + 1)` | one atomic step, `n ↦ n + 1` |
-| `get` | `ref.get` | one atomic step, returning `n` |
-| `log s` | `IO.println s` | no step |
+| `readLine` | the next line of standard input, without its newline; `""` at its end | one atomic step: take the first line of the input stream; `""` if there is none |
+| `writeLine s` | print `s` on standard output | one atomic step: append `s` to the output trace |
 
 What is trusted is this table: that each operation's two meanings agree. It is checked by eye,
-one operation at a time; `IO` itself has no semantics to prove it against. -/
+one operation at a time; `IO` itself has no semantics to prove it against.
+
+The world is not passive. Rely-guarantee says what the rest of it may do while the program runs:
+here, more input may arrive, and nobody else writes to the program's output. That is the rely,
+and the specification holds whatever the world does within it. -/
 
 /-! ### The free monad: plumbing, written once for any operations -/
 
@@ -372,91 +383,131 @@ def Freer.foldM {m : Type → Type u} [Monad m] (h : {β : Type} → F β → m 
   | .pure a => Pure.pure a
   | .op o c => h o >>= fun b => (c b).foldM h
 
-/-! ### The operations, and the program -/
+/-! ### The interactions, and a program -/
 
-/-- A shared counter, and logging. -/
-inductive Op : Type → Type where
-  | incr : Op Unit
-  | get : Op ℕ
-  | log : String → Op Unit
+/-- Line-based console interaction. -/
+inductive Console : Type → Type where
+  | readLine : Console String
+  | writeLine : String → Console Unit
 
-/-- The program: log, increment twice, and return the count. -/
-def prog : Freer Op ℕ := do
-  Freer.lift (.log "incrementing twice")
-  Freer.lift .incr
-  Freer.lift .incr
-  Freer.lift .get
+def readLine : Freer Console String := Freer.lift .readLine
+def writeLine (s : String) : Freer Console Unit := Freer.lift (.writeLine s)
+
+/-- The program: ask for a name, read it, and answer. -/
+def greet : Freer Console String := do
+  writeLine "What is your name?"
+  let name ← readLine
+  if name.isEmpty then
+    writeLine "Goodbye, stranger."
+  else
+    writeLine s!"Hello, {name}!"
+  pure name
 
 /-! ### Its meaning in `IO`: it runs -/
 
-/-- Each operation in `IO`: the counter in a reference cell, logging to standard output. -/
-def Op.inIO (ref : IO.Ref ℕ) {β : Type} : Op β → IO β
-  | .incr => ref.modify (· + 1)
-  | .get => ref.get
-  | .log s => IO.println s
+/-- Each interaction in `IO`: standard input and output. -/
+def Console.inIO {β : Type} : Console β → IO β
+  | .readLine => do
+    let line ← (← IO.getStdin).getLine
+    pure (line.dropSuffix "\n").copy
+  | .writeLine s => IO.println s
 
-/-- info: incrementing twice
-2 -/
+/-- Run a program with the given text as its standard input. -/
+def runWithInput {α : Type} (input : String) (x : Freer Console α) : IO α := do
+  let buf ← IO.mkRef { data := input.toUTF8 }
+  IO.withStdin (IO.FS.Stream.ofBuffer buf) (x.foldM Console.inIO)
+
+/-- info: What is your name?
+Hello, Ada! -/
 #guard_msgs in
-#eval show IO Unit from do
-  let ref ← IO.mkRef 0
-  let n ← prog.foldM (Op.inIO ref)
-  IO.println n
+#eval discard <| runWithInput "Ada\n" greet
 
-/-! ### Its meaning in `Comp`: it is proved -/
+/-- info: What is your name?
+Goodbye, stranger. -/
+#guard_msgs in
+#eval discard <| runWithInput "" greet
+
+/-! ### Its meaning in `Comp`: it is proved
+
+The world, as the program sees it: the lines still to be read, and the lines written. -/
+
+structure World where
+  input : List String
+  output : List String
+
+/-- The first line of the input, and the rest; `""` once it is exhausted. -/
+def World.take : List String → String × List String
+  | [] => ("", [])
+  | l :: ls => (l, ls)
 
 section Semantics
 
-variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set ℕ)] [SyncSteps C ℕ]
+variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set World)] [SyncSteps C World]
 
-/-- Each operation in `Comp`: an atomic step on the counter, or none. -/
-noncomputable def Op.inComp {β : Type} : Op β → Comp C β
-  | .incr => Comp.atomic fun n => ((), n + 1)
-  | .get => Comp.atomic fun n => (n, n)
-  | .log _ => Pure.pure ()
+/-- Each interaction in `Comp`: one atomic step on the world. -/
+noncomputable def Console.inComp {β : Type} : Console β → Comp C β
+  | .readLine => Comp.atomic fun w => ((World.take w.input).1, { w with input := (World.take w.input).2 })
+  | .writeLine s => Comp.atomic fun w => ((), { w with output := w.output ++ [s] })
 
 /-- The program in `Comp`. -/
-noncomputable def inComp {α : Type} (x : Freer Op α) : Comp C α :=
-  x.foldM (m := Comp C) fun o => Op.inComp o
+noncomputable def inComp {α : Type} (x : Freer Console α) : Comp C α :=
+  x.foldM (m := Comp C) fun o => Console.inComp o
 
-theorem inComp_bind {α β : Type} (x : Freer Op α) (f : α → Freer Op β) :
+theorem inComp_bind {α β : Type} (x : Freer Console α) (f : α → Freer Console β) :
     inComp (C := C) (x >>= f) = inComp x >>= fun a => inComp (f a) := by
   induction x with
   | pure a => exact (pure_bind (f := fun a => inComp (C := C) (f a)) a).symm
   | op o c ih =>
-    change (Op.inComp o >>= fun b => inComp (C := C) ((c b).bind f)) =
-      (Op.inComp o >>= fun b => inComp (c b)) >>= _
+    change (Console.inComp o >>= fun b => inComp (C := C) ((c b).bind f)) =
+      (Console.inComp o >>= fun b => inComp (c b)) >>= _
     rw [bind_assoc]
     exact congrArg _ (funext ih)
 
 /-- The interpretation into `Comp` is a monad morphism, so `rg_vcgen` takes it through the
 program's binds. -/
-noncomputable instance : RGInterp (Freer Op) C where
+noncomputable instance : RGInterp (Freer Console) C where
   interp := inComp
   interp_pure _ := rfl
   interp_bind := inComp_bind
 
-@[rg_unfold] theorem interp_lift {β : Type} (o : Op β) :
-    RGInterp.interp (C := C) (Freer.lift o) = Op.inComp o :=
-  bind_pure (Op.inComp (C := C) o)
+@[rg_unfold] theorem interp_readLine :
+    RGInterp.interp (C := C) readLine = Console.inComp .readLine :=
+  bind_pure (Console.inComp (C := C) .readLine)
 
-@[rg_unfold] theorem inComp_incr : Op.inComp (C := C) .incr = Comp.atomic fun n => ((), n + 1) := rfl
-@[rg_unfold] theorem inComp_get : Op.inComp (C := C) .get = Comp.atomic fun n => (n, n) := rfl
-@[rg_unfold] theorem inComp_log (s : String) : Op.inComp (C := C) (.log s) = Pure.pure () := rfl
+@[rg_unfold] theorem interp_writeLine (s : String) :
+    RGInterp.interp (C := C) (writeLine s) = Console.inComp (.writeLine s) :=
+  bind_pure (Console.inComp (C := C) (.writeLine s))
 
-/-- What the program means: two increments and a read, the log having no effect on the state. -/
-example : RGInterp.interp (C := C) prog =
-    (do
-      Comp.atomic fun n => ((), n + 1)
-      Comp.atomic fun n => ((), n + 1)
-      Comp.atomic fun n => (n, n)) := by
-  simp only [prog, RGInterp.interp_bind, interp_lift, inComp_incr, inComp_get, inComp_log,
-    pure_bind]
+@[rg_unfold] theorem inComp_readLine : Console.inComp (C := C) .readLine =
+    Comp.atomic fun w => ((World.take w.input).1, { w with input := (World.take w.input).2 }) :=
+  rfl
 
-/-- And what is proved of it: with no interference, it returns two more than it started with. -/
-example : RGInterp.interp (C := C) prog ≤
-    Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ {x | r = x.1 + 2 ∧ x.2 = r} := by
-  rg_vcgen with grind
+@[rg_unfold] theorem inComp_writeLine (s : String) : Console.inComp (C := C) (.writeLine s) =
+    Comp.atomic fun w => ((), { w with output := w.output ++ [s] }) := rfl
+
+/-- What the rest of the world may do meanwhile: more input may arrive, after what is already
+there, and nobody else writes to the program's output. -/
+def world : Set (World × World) :=
+  {p | (∃ more, p.2.input = p.1.input ++ more) ∧ p.2.output = p.1.output}
+
+instance : SetRel.IsRefl world := ⟨fun _ => ⟨⟨[], (List.append_nil _).symm⟩, rfl⟩⟩
+
+instance : SetRel.IsTrans world :=
+  ⟨fun _ _ _ ⟨⟨m₁, i₁⟩, o₁⟩ ⟨⟨m₂, i₂⟩, o₂⟩ =>
+    ⟨⟨m₁ ++ m₂, by rw [i₂, i₁, List.append_assoc]⟩, o₂.trans o₁⟩⟩
+
+/-- The answer to a name. -/
+def answer (name : String) : String :=
+  if name.isEmpty then "Goodbye, stranger." else s!"Hello, {name}!"
+
+/-- And what is proved of it, whatever the world does within its rely: the program writes
+exactly the question and then the answer to the name it returns, and that name is the first line
+of input, if there was one when it started. -/
+example : RGInterp.interp (C := C) greet ≤
+    Comp.spec fun name => rgt world Set.univ
+      {x | x.2.output = x.1.output ++ ["What is your name?", answer name] ∧
+        ∀ l ls, x.1.input = l :: ls → name = l} := by
+  rg_vcgen with grind [world, answer, World.take]
 
 end Semantics
 
