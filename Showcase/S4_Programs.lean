@@ -1,36 +1,40 @@
 import RGAlgebra
+import SepRG.Cells
 
 /-!
 # 4. Ordinary monadic Lean code, with a rely-guarantee semantics
 
-Programs are written as ordinary monadic Lean code, and get their meaning in the algebra
-automatically, because the monad they are written in reduces to commands.
+Programs are ordinary monadic Lean code, and get their meaning in the algebra automatically,
+because their monad reduces to commands. They need not be written with the algebra in mind.
 
-1. **The `Comp` monad.** A program returning `β` is a pair of commands sorted by outcome: the
-   runs returning each `b`, and the runs that never return (`RGAlgebra.Comp C β`). It is a lawful
-   monad, so `do` notation, `if`, `match` and `for` all work, and `bind` *is* sequential
-   composition of commands. Every program has a command, its runs (`Comp.run`).
-2. **Programs in other monads.** Code in the option or state monad, layered over `Comp`
-   (`OptionT`, `StateT`), runs down to a `Comp` program; failure and local state become part of
-   the result.
+1. **The `Comp` monad.** A program returning `β` is a pair of commands sorted by outcome: the runs
+   returning each `b`, and the runs that never return (`RGAlgebra.Comp C β`). It is a lawful
+   monad: `bind` *is* sequential composition, and programs read and write variables (reference
+   cells), branch, loop and fork threads as usual.
+2. **Code in other monads.** Code written in `Option` is carried into `Comp` by a monad morphism
+   (`RGAlgebra.RGInterp`): failure becomes abort. Code written for the state monad, using Lean's
+   own `get` and `modify`, runs in `StateM` and is verified in `Comp`, where each state operation
+   is one atomic step.
 3. **`IO`.** Code meant to run is written against a free monad of its operations. One
-   interpretation runs it in `IO`; a monad morphism into `Comp` (`RGAlgebra.RGInterp`) gives it
-   its semantics. The same program term is run, and proved.
+   interpretation runs it in `IO`; a monad morphism into `Comp` gives it its semantics. The same
+   program term is run, and proved.
 -/
+
+universe u
 
 namespace Showcase.Programs
 
-open RGAlgebra SeqAlgebra RelyGuaranteeAlgebra Steps
+open RGAlgebra SeqAlgebra RelyGuaranteeAlgebra Steps SepRG Classical
 
-/-! ## 1. Programs in `Comp` -/
+/-! ## 1. Programs in `Comp`: variables, control flow, threads -/
 
 section CompPrograms
 
 variable {α : Type} {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set α)] [SyncSteps C α]
 
-/-- `bind` is sequential composition: two steps in `do` notation are the command `π r ⨾ π s`. -/
-example (r s : Set (α × α)) : (do Comp.step r; Comp.step s : Comp C Unit) = Comp.cmd (π r ⨾ π s) :=
-  Comp.cmd_bind_cmd _ _
+/-- `bind` is sequential composition of commands. -/
+example (c d : C) : (do Comp.cmd c; Comp.cmd d : Comp C Unit) = Comp.cmd (c ⨾ d) :=
+  Comp.cmd_bind_cmd c d
 
 /-- Running two programs in parallel is the parallel composition of their runs. -/
 example {β γ : Type} (m₁ : Comp C β) (m₂ : Comp C γ) : (Comp.par m₁ m₂).run = m₁.run ∥ m₂.run :=
@@ -38,60 +42,130 @@ example {β γ : Type} (m₁ : Comp C β) (m₂ : Comp C γ) : (Comp.par m₁ m�
 
 end CompPrograms
 
-section Counter
+/-! Variables are reference cells, read and written as usual. The state is the contents of the
+cells. -/
+
+/-- The contents of the cells holding naturals. -/
+abbrev H := IO.Ref ℕ → ℕ
+
+section Cells
+
+variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set H)] [SyncSteps C H]
+
+/-- Move what is in `x` into `y`, and return the total. -/
+noncomputable def moveInto (x y : IO.Ref ℕ) : Comp C ℕ := do
+  let a ← MonadHeap.get x
+  MonadHeap.modify y (· + a)
+  MonadHeap.set x 0
+  MonadHeap.get y
+
+example (x y : IO.Ref ℕ) (hxy : x ≠ y) : (moveInto x y : Comp C ℕ) ≤
+    Comp.spec fun n => rgt (Set.diagonal H) Set.univ
+      {s | n = s.1 x + s.1 y ∧ s.2 x = 0 ∧ s.2 y = n} := by
+  unfold moveInto
+  rg_vcgen
+  intro h₀
+  simp [HasHeap.heap, Function.update_of_ne hxy.symm, Nat.add_comm]
+
+/-- A thread bumping a cell it owns. -/
+@[rg_spec]
+theorem bump_le (x : IO.Ref ℕ) : (MonadHeap.modify x (· + 1) : Comp C Unit) ≤
+    Comp.spec fun _ => rgt (lensFixed (cellLens x)) (lensMoves (cellLens x) (· ≤ ·))
+      {s : H × H | s.2 x = s.1 x + 1} := by
+  rg_vcgen
+  intro h₀ _ h₁ _ h₃
+  simp only [lensFixed, Set.mem_ofPred_eq, cellLens_get, cellLens_set, heap_get_fun,
+    heap_set_fun] at h₁ h₃
+  rw [h₃, Function.update_self, h₁]
+
+/-- Two threads, each bumping its own cell: both go up by one. -/
+example [InfiniteSync C H] (x y : IO.Ref ℕ) (hxy : x ≠ y) :
+    (do let _ ← Comp.par (MonadHeap.modify x (· + 1)) (MonadHeap.modify y (· + 1))
+        pure () : Comp C Unit) ≤
+    Comp.spec fun _ => rgt (Set.diagonal H) Set.univ
+      {s | s.2 x = s.1 x + 1 ∧ s.2 y = s.1 y + 1} := by
+  rg_vcgen
+  exact fun _ _ h => h
+
+end Cells
+
+/-! ## 2. Code written in other monads
+
+### `Option`, by a monad morphism
+
+Code in `Option` knows nothing of programs. The monad morphism into `Comp` sends `some a` to
+returning `a`, and `none` to abort: so a program built from it meets a specification only where
+it cannot fail. -/
+
+section OptionMorphism
+
+variable {C : Type*} [RelyGuaranteeAlgebra C]
+
+/-- Failure is abort. -/
+noncomputable def optionInterp {α : Type} : Option α → Comp C α
+  | none => ⊤
+  | some a => pure a
+
+noncomputable instance : RGInterp Option C where
+  interp := optionInterp
+  interp_pure _ := rfl
+  interp_bind x f := by
+    cases x with
+    | none =>
+      refine (Comp.ext ?_ fun g => ?_).symm
+      · rw [Comp.bind_div]
+        exact top_sup_eq _
+      · rw [Comp.bind_ret]
+        exact top_sup_eq _
+    | some a => exact (pure_bind a fun a => optionInterp (f a)).symm
+
+/-- Ordinary `Option` code: the mean of a list, failing on the empty list. -/
+def mean (xs : List ℕ) : Option ℕ := if xs = [] then none else some (xs.sum / xs.length)
+
+example : RGInterp.interp (C := C) (mean [2, 4]) = pure 3 := rfl
+
+/-- Where it fails, its meaning is abort, which no useful specification allows. -/
+example : RGInterp.interp (C := C) (mean []) = ⊤ := rfl
+
+end OptionMorphism
+
+/-! ### The state monad, through its operations
+
+Code written for Lean's own state monad classes runs in `StateM`. In `Comp`, where other threads
+may act between two operations, each state operation is one atomic step on the shared state. -/
+
+/-- Ordinary state-monad code, using Lean's `get` and `modify`. -/
+def tickTwice {m : Type → Type u} [Monad m] [MonadStateOf ℕ m] : m ℕ := do
+  modify (· + 1)
+  modify (· + 1)
+  get
+
+/-- info: 2 -/
+#guard_msgs in
+#eval (tickTwice : StateM ℕ ℕ).run' 0
+
+section StateOps
 
 variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set ℕ)] [SyncSteps C ℕ]
 
-def inc : Set (ℕ × ℕ) := {x | x.2 = x.1 + 1}
+/-- The state operations in `Comp`: atomic steps on the shared state. -/
+noncomputable instance : MonadStateOf ℕ (Comp C) where
+  get := Comp.read id
+  set n := Comp.atomic fun _ => ((), n)
+  modifyGet f := Comp.atomic f
 
-/-- Ordinary control flow: read the shared counter, and branch on what was read. -/
-def topUp : Comp C Unit := do
-  let n ← Comp.read id
-  if n < 10 then Comp.pstep inc
+@[rg_unfold] theorem comp_get : (get : Comp C ℕ) = Comp.read id := rfl
 
-/-- A loop. -/
-def incN (k : ℕ) : Comp C Unit := do
-  for _ in [0:k] do
-    Comp.pstep inc
+@[rg_unfold] theorem comp_modify (f : ℕ → ℕ) :
+    (modify f : Comp C PUnit) = Comp.atomic fun n => (PUnit.unit, f n) := rfl
 
-/-- Their meaning is a specification they meet: here, with no interference, `incN k` adds `k`. -/
-example (k : ℕ) : (incN k : Comp C Unit) ≤
-    Comp.spec fun _ => rgt (Set.diagonal ℕ) Set.univ {x | x.2 = x.1 + k} := by
-  rg_vcgen [fun suf _ _ => rgt (Set.diagonal ℕ) Set.univ {x | x.2 = x.1 + suf.length}]
-    with grind [inc]
+/-- And it is proved: with no interference, it returns two more than it started with. -/
+example : (tickTwice : Comp C ℕ) ≤
+    Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ {x | r = x.1 + 2 ∧ x.2 = r} := by
+  unfold tickTwice
+  rg_vcgen with grind
 
-/-! ## 2. Programs in the option and state monads
-
-`OptionT` and `StateT` over `Comp`: failure and local state are ordinary Lean, and `.run` takes
-the program down to `Comp`, where failure is the result `none` and the local state is part of the
-result. -/
-
-/-- Read the counter and halve it, failing on an odd count; then increment. -/
-def halveThenInc : OptionT (Comp C) ℕ := do
-  let n ← (Comp.read id : Comp C ℕ)
-  if n % 2 = 1 then failure
-  (Comp.pstep inc : Comp C Unit)
-  pure (n / 2)
-
-/-- A local accumulator in `StateT`, around shared steps. -/
-def countedIncs : StateT ℕ (Comp C) Unit := do
-  (Comp.pstep inc : Comp C Unit)
-  modify (· + 1)
-  (Comp.pstep inc : Comp C Unit)
-  modify (· + 1)
-
-/-- Down in `Comp`: the local count is part of the result, and only the shared steps remain. -/
-example : (countedIncs.run 0 : Comp C (Unit × ℕ)) ≤
-    Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ {x | x.2 = x.1 + 2 ∧ r.2 = 2} := by
-  rg_vcgen with grind [inc]
-
-/-- Failure is a result: when it does not fail, the program returned half the count it read. -/
-example : (halveThenInc.run : Comp C (Option ℕ)) ≤
-    Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ
-      {x | ∀ h, r = some h → x.1 = 2 * h ∧ x.2 = x.1 + 1} := by
-  rg_vcgen with grind [inc]
-
-end Counter
+end StateOps
 
 /-! ## 3. `IO`, through a free monad
 
