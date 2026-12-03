@@ -1,5 +1,5 @@
 import RGAlgebra
-import SepRG.Cells
+import SepRG
 
 /-!
 # 4. Ordinary monadic Lean code, with a rely-guarantee semantics
@@ -9,8 +9,7 @@ because their monad reduces to commands. They need not be written with the algeb
 
 1. **The `Comp` monad.** A program returning `β` is a pair of commands sorted by outcome: the runs
    returning each `b`, and the runs that never return (`RGAlgebra.Comp C β`). It is a lawful
-   monad: programs read and write variables (reference cells), branch, loop and fork threads as
-   usual, and reduce mechanically to terms of the algebra: reads to tests, writes to steps,
+   monad: programs read and write variables, branch, loop and fork threads as usual, and reduce mechanically to terms of the algebra: reads to tests, writes to steps,
    `bind` to `⨾`, loops to `iter`.
 2. **Code in other monads.** Code written in `Option` is carried into `Comp` by a monad morphism
    (`RGAlgebra.RGInterp`): failure becomes abort. Code written for the state monad, using Lean's
@@ -25,7 +24,7 @@ universe u
 
 namespace Showcase.Programs
 
-open RGAlgebra SeqAlgebra RelyGuaranteeAlgebra Steps SepRG Classical
+open RGAlgebra SeqAlgebra RelyGuaranteeAlgebra Steps SepRG Optics SepAlg.LensRes
 
 /-! ## 1. Programs in `Comp`: variables, control flow, threads -/
 
@@ -45,65 +44,84 @@ end CompPrograms
 
 /-! ### Variables, reduced to commands
 
-Variables are reference cells, read and written as usual; the state is their contents. A program
-reduces to commands mechanically: the runs returning `n` are a term of the algebra in which
+The state is opaque: a variable is any lawful lens onto part of it, and reading and writing go
+through the lens. So a program says nothing about how the state is laid out; it needs only
+lenses for the variables it uses, and, where it relies on them being distinct, that their
+updates commute (`Independent`).
+
+A program reduces to commands mechanically: the runs returning `n` are a term of the algebra in
+which
 
 * a read of `x` becomes a test that `x` holds the value read, chosen among all values (`⨆`);
 * a write becomes a step of the program, padded by steps of the environment (`pstep`, that is
   `idle ⨾ π r ⨾ idle`), since other threads may act around it;
 * `bind` becomes `⨾`, and `if` on a value read becomes a case split under its test. -/
 
-/-- The contents of the cells holding naturals. -/
-abbrev H := IO.Ref ℕ → ℕ
+section Variables
 
-section Cells
+variable {σ : Type} {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set σ)] [SyncSteps C σ]
 
-variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set H)] [SyncSteps C H]
+/-- Read a variable. -/
+noncomputable def readV {a : Type} (x : LawfulLens σ a) : Comp C a := Comp.read x.get
 
-omit [Tests C (Set H)] [SyncSteps C H] in
+/-- Write a variable. -/
+noncomputable def writeV {a : Type} (x : LawfulLens σ a) (v : a) : Comp C Unit :=
+  Comp.pstep (lensWrite x fun _ => v)
+
+omit [Tests C (Set σ)] [SyncSteps C σ] in
 /-- Reading, then continuing: the runs are those starting with each value, then continuing. -/
 theorem read_bind_ret {α β γ : Type} [SeqTests C (Set α)] (f : α → β) (k : β → Comp C γ)
     (g : γ) : (Comp.read f >>= k).ret g = ⨆ b, τ {s | f s = b} ⨾ (k b).ret g :=
   bot_sup_eq _
 
-/-- Move what is in `x` into `y`, and return the total. -/
-noncomputable def moveInto (x y : IO.Ref ℕ) : Comp C ℕ := do
-  let a ← MonadHeap.get x
-  let b ← MonadHeap.get y
-  MonadHeap.set y (b + a)
-  MonadHeap.set x 0
-  MonadHeap.get y
+/-- Writing `y` leaves an independent `x` as it was. -/
+theorem get_set_of_independent {a b : Type} {x : LawfulLens σ a} {y : LawfulLens σ b}
+    (h : Independent x y) (s : σ) (v : b) : x.get (y.set s v) = x.get s := by
+  have := congrArg x.get (h (fun _ => x.get s) (fun _ => v) s)
+  simp only [Lens.over, x.get_set, x.set_get] at this
+  exact this.symm
+
+theorem get_set_of_independent' {a b : Type} {x : LawfulLens σ a} {y : LawfulLens σ b}
+    (h : Independent x y) (s : σ) (v : a) : y.get (x.set s v) = y.get s := by
+  have := congrArg y.get (h (fun _ => v) (fun _ => y.get s) s)
+  simp only [Lens.over, y.get_set, y.set_get] at this
+  exact this
+
+/-- Add `x` into `y`, set `x` to zero, and return the new `y`. -/
+noncomputable def moveInto (x y : LawfulLens σ ℕ) : Comp C ℕ := do
+  let a ← readV x
+  let b ← readV y
+  writeV y (b + a)
+  writeV x 0
+  readV y
 
 /-- The runs of `moveInto` returning `n`, as a term of the algebra. -/
-example (x y : IO.Ref ℕ) (n : ℕ) : (moveInto x y : Comp C ℕ).ret n =
-    ⨆ a, τ {h : H | h x = a} ⨾ ⨆ b, τ {h : H | h y = b} ⨾
-      (pstep (lensWrite (cellLens y) fun _ => b + a) ⨾
-        (pstep (lensWrite (cellLens x) fun _ => 0) ⨾ τ {h : H | h y = n})) := by
-  simp only [moveInto, MonadHeap.get, MonadHeap.set, Comp.pstep, read_bind_ret,
-    Comp.cmd_bind_ret]
+example (x y : LawfulLens σ ℕ) (n : ℕ) : (moveInto x y : Comp C ℕ).ret n =
+    ⨆ a, τ {s | x.get s = a} ⨾ ⨆ b, τ {s | y.get s = b} ⨾
+      (pstep (lensWrite y fun _ => b + a) ⨾ (pstep (lensWrite x fun _ => 0) ⨾ τ {s | y.get s = n})) := by
+  simp only [moveInto, readV, writeV, Comp.pstep, read_bind_ret, Comp.cmd_bind_ret]
   rfl
 
-/-- Its specification, with no interference. -/
-example (x y : IO.Ref ℕ) (hxy : x ≠ y) : (moveInto x y : Comp C ℕ) ≤
-    Comp.spec fun n => rgt (Set.diagonal H) Set.univ
-      {s | n = s.1 x + s.1 y ∧ s.2 x = 0 ∧ s.2 y = n} := by
-  unfold moveInto
+/-- Its specification, with no interference, for any two independent variables. -/
+example (x y : LawfulLens σ ℕ) (h : Independent x y) : (moveInto x y : Comp C ℕ) ≤
+    Comp.spec fun n => rgt (Set.diagonal σ) Set.univ
+      {p | n = x.get p.1 + y.get p.1 ∧ x.get p.2 = 0 ∧ y.get p.2 = n} := by
+  unfold moveInto readV writeV
   rg_vcgen
-  intro h₀
-  simp [HasHeap.heap, Function.update_of_ne hxy.symm, Nat.add_comm]
+  intro s
+  simp [get_set_of_independent' h, Nat.add_comm]
 
 /-! ### Control flow -/
 
 /-- Decrement `x` if it is positive. -/
-noncomputable def decIfPos (x : IO.Ref ℕ) : Comp C Unit := do
-  let a ← MonadHeap.get x
-  if 0 < a then MonadHeap.set x (a - 1)
+noncomputable def decIfPos (x : LawfulLens σ ℕ) : Comp C Unit := do
+  let a ← readV x
+  if 0 < a then writeV x (a - 1)
 
 /-- The conditional is a case split on the value read. -/
-example (x : IO.Ref ℕ) : (decIfPos x : Comp C Unit).ret () =
-    ⨆ a, τ {h : H | h x = a} ⨾
-      (if 0 < a then pstep (lensWrite (cellLens x) fun _ => a - 1) else nil) := by
-  simp only [decIfPos, MonadHeap.get, MonadHeap.set, Comp.pstep, read_bind_ret]
+example (x : LawfulLens σ ℕ) : (decIfPos x : Comp C Unit).ret () =
+    ⨆ a, τ {s | x.get s = a} ⨾ (if 0 < a then pstep (lensWrite x fun _ => a - 1) else nil) := by
+  simp only [decIfPos, readV, writeV, Comp.pstep, read_bind_ret]
   refine iSup_congr fun a => ?_
   split_ifs
   · rfl
@@ -115,64 +133,76 @@ A loop is the ω-iteration `iter` of the algebra, over a matrix of programs inde
 loop carries (`Comp.loop`); a `for` loop over a list unrolls into sequential composition. -/
 
 /-- One iteration: stop at zero, otherwise count down and go on. -/
-noncomputable def drainStep (x : IO.Ref ℕ) (_ : Unit) : Comp C (Unit ⊕ Unit) := do
-  let a ← MonadHeap.get x
+noncomputable def drainStep (x : LawfulLens σ ℕ) (_ : Unit) : Comp C (Unit ⊕ Unit) := do
+  let a ← readV x
   if a = 0 then pure (.inr ())
   else do
-    MonadHeap.set x (a - 1)
+    writeV x (a - 1)
     pure (.inl ())
 
 /-- Count `x` down to zero. -/
-noncomputable def drain (x : IO.Ref ℕ) : Comp C Unit := Comp.loop (drainStep x) ()
+noncomputable def drain (x : LawfulLens σ ℕ) : Comp C Unit := Comp.loop (drainStep x) ()
 
 /-- The loop is, by definition, the iteration of its body. -/
-example (x : IO.Ref ℕ) :
+example (x : LawfulLens σ ℕ) :
     (drain x : Comp C Unit) = iter (Comp.body (drainStep x)) (.inl ()) >>= Comp.exits := rfl
 
 /-- Move units from `x` to `y`, `k` times. -/
-noncomputable def transfer (x y : IO.Ref ℕ) (k : ℕ) : Comp C Unit := do
+noncomputable def transfer (x y : LawfulLens σ ℕ) (k : ℕ) : Comp C Unit := do
   for _ in [0:k] do
-    let a ← MonadHeap.get x
+    let a ← readV x
     if 0 < a then
-      MonadHeap.set x (a - 1)
-      let b ← MonadHeap.get y
-      MonadHeap.set y (b + 1)
+      writeV x (a - 1)
+      let b ← readV y
+      writeV y (b + 1)
 
 /-- With no interference, the total is kept, by an invariant of the loop. -/
-example (x y : IO.Ref ℕ) (hxy : x ≠ y) (k : ℕ) : (transfer x y k : Comp C Unit) ≤
-    Comp.spec fun _ => rgt (Set.diagonal H) Set.univ {s | s.2 x + s.2 y = s.1 x + s.1 y} := by
-  unfold transfer
-  rg_vcgen [fun _ _ _ => rgt (Set.diagonal H) Set.univ {s : H × H | s.2 x + s.2 y = s.1 x + s.1 y}]
+example (x y : LawfulLens σ ℕ) (h : Independent x y) (k : ℕ) : (transfer x y k : Comp C Unit) ≤
+    Comp.spec fun _ => rgt (Set.diagonal σ) Set.univ
+      {p | x.get p.2 + y.get p.2 = x.get p.1 + y.get p.1} := by
+  unfold transfer readV writeV
+  rg_vcgen [fun _ _ _ => rgt (Set.diagonal σ) Set.univ
+    {p : σ × σ | x.get p.2 + y.get p.2 = x.get p.1 + y.get p.1}]
   case step =>
-    intro s hs s' h
-    rw [h]
-    simp only [cellLens_get, cellLens_set, heap_get_fun, heap_set_fun] at hs ⊢
-    simp only [Function.update_apply, hxy, hxy.symm, ite_true, ite_false]
+    intro s hs s' hs'
+    rw [hs']
+    simp only [LawfulLens.get_set, get_set_of_independent h, get_set_of_independent' h]
     omega
 
 /-! ### Threads -/
 
-/-- A thread bumping a cell it owns. -/
+/-- A thread bumping a variable it owns: it relies on the variable staying, and only increases
+it. -/
 @[rg_spec]
-theorem bump_le (x : IO.Ref ℕ) : (MonadHeap.modify x (· + 1) : Comp C Unit) ≤
-    Comp.spec fun _ => rgt (lensFixed (cellLens x)) (lensMoves (cellLens x) (· ≤ ·))
-      {s : H × H | s.2 x = s.1 x + 1} := by
+theorem bump_le (x : LawfulLens σ ℕ) : (Comp.pstep (lensWrite x (· + 1)) : Comp C Unit) ≤
+    Comp.spec fun _ => rgt (lensFixed x) (lensMoves x (· ≤ ·)) {p | x.get p.2 = x.get p.1 + 1} := by
   rg_vcgen
-  intro h₀ _ h₁ _ h₃
-  simp only [lensFixed, Set.mem_ofPred_eq, cellLens_get, cellLens_set, heap_get_fun,
-    heap_set_fun] at h₁ h₃
-  rw [h₃, Function.update_self, h₁]
+  intro s t (h₁ : x.get t = x.get s) u (h₂ : x.get u = x.get (x.set t (x.get t + 1)))
+  rw [h₂, x.get_set, h₁]
 
-/-- Two threads, each bumping its own cell: both go up by one. -/
-example [InfiniteSync C H] (x y : IO.Ref ℕ) (hxy : x ≠ y) :
-    (do let _ ← Comp.par (MonadHeap.modify x (· + 1)) (MonadHeap.modify y (· + 1))
+/-- Two threads, each bumping its own variable: both go up by one. The rely-guarantee
+conditions hold because the variables are independent. -/
+example [InfiniteSync C σ] (x y : LawfulLens σ ℕ) (h : Independent x y) :
+    (do let _ ← Comp.par (Comp.pstep (lensWrite x (· + 1))) (Comp.pstep (lensWrite y (· + 1)))
         pure () : Comp C Unit) ≤
-    Comp.spec fun _ => rgt (Set.diagonal H) Set.univ
-      {s | s.2 x = s.1 x + 1 ∧ s.2 y = s.1 y + 1} := by
+    Comp.spec fun _ => rgt (Set.diagonal σ) Set.univ
+      {p | x.get p.2 = x.get p.1 + 1 ∧ y.get p.2 = y.get p.1 + 1} := by
   rg_vcgen
-  exact fun _ _ h => h
+  case rely =>
+    rintro ⟨s, t⟩ (hd | ⟨b, -, ht⟩)
+    · obtain rfl : s = t := hd
+      rfl
+    · obtain rfl : t = y.set s b := ht
+      exact get_set_of_independent h s b
+  case rely =>
+    rintro ⟨s, t⟩ (hd | ⟨b, -, ht⟩)
+    · obtain rfl : s = t := hd
+      rfl
+    · obtain rfl : t = x.set s b := ht
+      exact get_set_of_independent' h s b
+  case vc => exact fun _ _ h => h
 
-end Cells
+end Variables
 
 /-! ## 2. Code written in other monads
 
