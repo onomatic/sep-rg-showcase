@@ -279,7 +279,7 @@ noncomputable instance : MonadStateOf ℕ (Comp C) where
 
 /-- And it is proved: with no interference, it returns two more than it started with. -/
 example : (tickTwice : Comp C ℕ) ≤
-    Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ {x | r = x.1 + 2 ∧ x.2 = r} := by
+    Comp.spec fun r => alone {x | r = x.1 + 2 ∧ x.2 = r} := by
   unfold tickTwice
   rg_vcgen with grind
 
@@ -323,7 +323,7 @@ theorem decOrFail_run : (decOrFail : OptionT (Comp C) ℕ).run =
 /-- And it is proved as it is, `rg_vcgen` taking `OptionT` down to `Comp`: failing leaves the
 counter at zero, and succeeding returns the decremented counter. -/
 example : ((decOrFail : OptionT (Comp C) ℕ).run : Comp C (Option ℕ)) ≤
-    Comp.spec fun r => rgt (Set.diagonal ℕ) Set.univ
+    Comp.spec fun r => alone
       {p | (r = none → p.1 = 0 ∧ p.2 = 0) ∧ (∀ k, r = some k → p.1 = k + 1 ∧ p.2 = k)} := by
   rg_vcgen with grind
 
