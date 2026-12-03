@@ -9,8 +9,9 @@ because their monad reduces to commands. They need not be written with the algeb
 
 1. **The `Comp` monad.** A program returning `β` is a pair of commands sorted by outcome: the runs
    returning each `b`, and the runs that never return (`RGAlgebra.Comp C β`). It is a lawful
-   monad: `bind` *is* sequential composition, and programs read and write variables (reference
-   cells), branch, loop and fork threads as usual.
+   monad: programs read and write variables (reference cells), branch, loop and fork threads as
+   usual, and reduce mechanically to terms of the algebra: reads to tests, writes to steps,
+   `bind` to `⨾`, loops to `iter`.
 2. **Code in other monads.** Code written in `Option` is carried into `Comp` by a monad morphism
    (`RGAlgebra.RGInterp`): failure becomes abort. Code written for the state monad, using Lean's
    own `get` and `modify`, runs in `StateM` and is verified in `Comp`, where each state operation
@@ -42,8 +43,15 @@ example {β γ : Type} (m₁ : Comp C β) (m₂ : Comp C γ) : (Comp.par m₁ m�
 
 end CompPrograms
 
-/-! Variables are reference cells, read and written as usual. The state is the contents of the
-cells. -/
+/-! ### Variables, reduced to commands
+
+Variables are reference cells, read and written as usual; the state is their contents. A program
+reduces to commands mechanically: the runs returning `n` are a term of the algebra in which
+
+* a read of `x` becomes a test that `x` holds the value read, chosen among all values (`⨆`);
+* a write becomes a step of the program, padded by steps of the environment (`pstep`, that is
+  `idle ⨾ π r ⨾ idle`), since other threads may act around it;
+* `bind` becomes `⨾`, and `if` on a value read becomes a case split under its test. -/
 
 /-- The contents of the cells holding naturals. -/
 abbrev H := IO.Ref ℕ → ℕ
@@ -52,13 +60,30 @@ section Cells
 
 variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set H)] [SyncSteps C H]
 
+omit [Tests C (Set H)] [SyncSteps C H] in
+/-- Reading, then continuing: the runs are those starting with each value, then continuing. -/
+theorem read_bind_ret {α β γ : Type} [SeqTests C (Set α)] (f : α → β) (k : β → Comp C γ)
+    (g : γ) : (Comp.read f >>= k).ret g = ⨆ b, τ {s | f s = b} ⨾ (k b).ret g :=
+  bot_sup_eq _
+
 /-- Move what is in `x` into `y`, and return the total. -/
 noncomputable def moveInto (x y : IO.Ref ℕ) : Comp C ℕ := do
   let a ← MonadHeap.get x
-  MonadHeap.modify y (· + a)
+  let b ← MonadHeap.get y
+  MonadHeap.set y (b + a)
   MonadHeap.set x 0
   MonadHeap.get y
 
+/-- The runs of `moveInto` returning `n`, as a term of the algebra. -/
+example (x y : IO.Ref ℕ) (n : ℕ) : (moveInto x y : Comp C ℕ).ret n =
+    ⨆ a, τ {h : H | h x = a} ⨾ ⨆ b, τ {h : H | h y = b} ⨾
+      (pstep (lensWrite (cellLens y) fun _ => b + a) ⨾
+        (pstep (lensWrite (cellLens x) fun _ => 0) ⨾ τ {h : H | h y = n})) := by
+  simp only [moveInto, MonadHeap.get, MonadHeap.set, Comp.pstep, read_bind_ret,
+    Comp.cmd_bind_ret]
+  rfl
+
+/-- Its specification, with no interference. -/
 example (x y : IO.Ref ℕ) (hxy : x ≠ y) : (moveInto x y : Comp C ℕ) ≤
     Comp.spec fun n => rgt (Set.diagonal H) Set.univ
       {s | n = s.1 x + s.1 y ∧ s.2 x = 0 ∧ s.2 y = n} := by
@@ -66,6 +91,66 @@ example (x y : IO.Ref ℕ) (hxy : x ≠ y) : (moveInto x y : Comp C ℕ) ≤
   rg_vcgen
   intro h₀
   simp [HasHeap.heap, Function.update_of_ne hxy.symm, Nat.add_comm]
+
+/-! ### Control flow -/
+
+/-- Decrement `x` if it is positive. -/
+noncomputable def decIfPos (x : IO.Ref ℕ) : Comp C Unit := do
+  let a ← MonadHeap.get x
+  if 0 < a then MonadHeap.set x (a - 1)
+
+/-- The conditional is a case split on the value read. -/
+example (x : IO.Ref ℕ) : (decIfPos x : Comp C Unit).ret () =
+    ⨆ a, τ {h : H | h x = a} ⨾
+      (if 0 < a then pstep (lensWrite (cellLens x) fun _ => a - 1) else nil) := by
+  simp only [decIfPos, MonadHeap.get, MonadHeap.set, Comp.pstep, read_bind_ret]
+  refine iSup_congr fun a => ?_
+  split_ifs
+  · rfl
+  · simp [Comp.pure_ret, Comp.unit]
+
+/-! ### Iteration
+
+A loop is the ω-iteration `iter` of the algebra, over a matrix of programs indexed by what the
+loop carries (`Comp.loop`); a `for` loop over a list unrolls into sequential composition. -/
+
+/-- One iteration: stop at zero, otherwise count down and go on. -/
+noncomputable def drainStep (x : IO.Ref ℕ) (_ : Unit) : Comp C (Unit ⊕ Unit) := do
+  let a ← MonadHeap.get x
+  if a = 0 then pure (.inr ())
+  else do
+    MonadHeap.set x (a - 1)
+    pure (.inl ())
+
+/-- Count `x` down to zero. -/
+noncomputable def drain (x : IO.Ref ℕ) : Comp C Unit := Comp.loop (drainStep x) ()
+
+/-- The loop is, by definition, the iteration of its body. -/
+example (x : IO.Ref ℕ) :
+    (drain x : Comp C Unit) = iter (Comp.body (drainStep x)) (.inl ()) >>= Comp.exits := rfl
+
+/-- Move units from `x` to `y`, `k` times. -/
+noncomputable def transfer (x y : IO.Ref ℕ) (k : ℕ) : Comp C Unit := do
+  for _ in [0:k] do
+    let a ← MonadHeap.get x
+    if 0 < a then
+      MonadHeap.set x (a - 1)
+      let b ← MonadHeap.get y
+      MonadHeap.set y (b + 1)
+
+/-- With no interference, the total is kept, by an invariant of the loop. -/
+example (x y : IO.Ref ℕ) (hxy : x ≠ y) (k : ℕ) : (transfer x y k : Comp C Unit) ≤
+    Comp.spec fun _ => rgt (Set.diagonal H) Set.univ {s | s.2 x + s.2 y = s.1 x + s.1 y} := by
+  unfold transfer
+  rg_vcgen [fun _ _ _ => rgt (Set.diagonal H) Set.univ {s : H × H | s.2 x + s.2 y = s.1 x + s.1 y}]
+  case step =>
+    intro s hs s' h
+    rw [h]
+    simp only [cellLens_get, cellLens_set, heap_get_fun, heap_set_fun] at hs ⊢
+    simp only [Function.update_apply, hxy, hxy.symm, ite_true, ite_false]
+    omega
+
+/-! ### Threads -/
 
 /-- A thread bumping a cell it owns. -/
 @[rg_spec]
