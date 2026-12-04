@@ -43,6 +43,12 @@ specifications for the standard library's operations; and its assertions can be 
 kind of program (an environment and a state, say), where `rg_vcgen`'s are always relations on one
 state type. `rg_vcgen` is a research prototype; its conditions are about relations, so a
 specification that mentions the initial state needs no ghost variable.
+
+The two are compatible: programs under a rely can be given to `vcgen` itself
+(`RGAlgebra.StdWP`, a prototype), the rely and guarantee fixed by the program's type and the
+primitives' triples being `rg_vcgen`'s rules, and its tests prove this file's examples with
+`vcgen` and `grind`, parallel threads included. The rely-guarantee reasoning stays in the
+algebra; `vcgen` only sequences it.
 -/
 
 universe u
