@@ -225,21 +225,21 @@ theorem update_resolves {s : Tag} (hs : s ∈ embed ((asNum ↦ₐ 0) * (asBool 
 A resource may own fewer updates than a location's: owning only "set it to `v`" says that the
 location is `v` and lets nothing else change it, and two such resources separate. But they
 duplicate: together they own no more than one does, so they cannot be counted back into the
-permission to write. Counting is encoded by extending the state. Any location of any state, a lens
-`l : LawfulLens σ a`, gets a ghost copy of its value: the extended state is `σ × a`. A permission is
-split into two halves, one owning the location itself (`half l`), the other its copy (`copyL`). The
-two are independent, so the halves separate.
+permission to write. Counting is encoded by extending the state. Any location of any state, a
+lens `l : LawfulLens σ a`, gets a ghost copy of its value: the extended state is `σ × a`. A
+permission is split into two halves, one owning the location itself (`half l`), the other its
+copy (`copyL`). The two are independent, so the halves separate.
 
 The extended states that matter are the original ones, the copy agreeing with the location:
-`ext s = (s, l.get s)`. A program is taken to the extended state, written so that it keeps the copy agreeing:
-a write of the location writes both, and so needs both halves (`write_triple`); one half's footprint
-does not contain it, so no triple writes from one half (`half_no_triple`). A read needs one half: on
-an extended state, either half's value is the location's (`read_half`, `read_copy`). The resources,
-their footprints and the triples all live on the extended state; statements about the original state
-come back through `embed`, pulled back along `ext`. That is where the halves agree on the value
-(`halves_agree`), which on the extended state alone they need not (`halves_disagree`). Projecting
-forward instead, forgetting the copy, gives a statement about the original program
-(`write_erased`). -/
+`ext s = (s, l.get s)`. A program is taken to the extended state, written so that it keeps the
+copy agreeing: a write of the location writes both, and so needs both halves (`write_triple`);
+one half's footprint does not contain it, so no triple writes from one half (`half_no_triple`).
+A read needs one half: on an extended state, either half's value is the location's
+(`read_half`, `read_copy`). The resources, their footprints and the triples all live on the
+extended state; statements about the original state come back through `embed`, pulled back
+along `ext`. That is where the halves agree on the value (`halves_agree`), which on the
+extended state alone they need not (`halves_disagree`). Projecting forward instead, forgetting
+the copy, gives a statement about the original program (`write_erased`). -/
 
 section Permissions
 
