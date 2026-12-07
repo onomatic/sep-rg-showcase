@@ -187,24 +187,15 @@ theorem bump_sl (x : LawfulLens σ ℕ) (n : ℕ) :
       (Comp.pstep (lensWrite x (· + 1)) : Comp C Unit) fun _ => embed ((x ↦ₐ (n + 1)) * R) := by
   sl_vcgen
 
-/-- Two threads, each bumping its own variable. Their rely conditions, that each thread's moves
-leave the other's variable alone, are what independence of the lenses says. -/
-example [InfiniteSync C σ] (x y : LawfulLens σ ℕ) (h : Independent x y) (a b : ℕ) :
+/-- Two threads, each bumping its own variable. Each relies on its variable staying; the
+other's moves keep it, being within the other's footprint, which the precondition separates from
+this one's. Nothing about the lenses is assumed: where their updates do not commute, the
+precondition describes no state. -/
+example [InfiniteSync C σ] (x y : LawfulLens σ ℕ) (a b : ℕ) :
     ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
       (do let _ ← Comp.par (Comp.pstep (lensWrite x (· + 1))) (Comp.pstep (lensWrite y (· + 1)))
           pure () : Comp C Unit) fun _ => embed ((x ↦ₐ (a + 1)) * (y ↦ₐ (b + 1)) * R) := by
   sl_vcgen
-  all_goals
-    rintro ⟨s, t⟩ (hd | ⟨c, -, ht⟩)
-    · obtain rfl : s = t := hrely hd
-      rfl
-    · dsimp only at ht
-      subst ht
-      first
-        | exact (by simpa [Lens.over] using (congrArg x.get (h (fun _ => x.get s) (fun _ => c) s)).symm :
-            x.get (y.set s c) = x.get s)
-        | exact (by simpa [Lens.over] using congrArg y.get (h (fun _ => c) (fun _ => y.get s) s) :
-            y.get (x.set s c) = y.get s)
 
 end Variables
 
@@ -212,13 +203,13 @@ end Variables
 
 The tagged value of S1, a number or a boolean, with a points-to through a prism onto each case.
 Two threads each set one case, in parallel. Each relies on the environment keeping its own
-case's focus (`setterFixed`), and the other's write does: through the other case's prism, it is
-a no-op in this case, so the two commute (`cases_independent`). `sl_vcgen` proves it as it does
-for variables: the same rules, for a points-to through any setter. -/
+case's focus (`setterFixed`), and the other's write does: it is within the other case's
+footprint, which the precondition separates from this one's. `sl_vcgen` proves it as it does for
+variables, with no fact about the prisms: the same rules, for a points-to through any setter. -/
 
 section Prisms
 
-open Showcase.SepLogic (Tag asNum asBool cases_independent)
+open Showcase.SepLogic (Tag asNum asBool)
 
 variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set Tag)] [SyncSteps C Tag]
 
@@ -248,7 +239,6 @@ example [InfiniteSync C Tag] :
             (Comp.pstep (setterWrite asBool fun _ => true))
           pure () : Comp C Unit)
       fun _ => embed ((asNum ↦ₐ 5) * (asBool ↦ₐ true) * R) := by
-  have := cases_independent
   sl_vcgen
 
 end Prisms
