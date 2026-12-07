@@ -99,7 +99,7 @@ example (x y : LawfulLens σ ℕ) (n : ℕ) : (moveInto x y : Comp C ℕ).ret n 
 The specification needs the two variables to be separate, and says so in separation logic:
 `x ↦ a ∗ y ↦ b`. Nothing about the lenses is assumed. It is not a new kind of specification:
 it is a family of ordinary triples, one for each frame `R`, from `x ↦ a ∗ y ↦ b ∗ R` to the
-postcondition beside the same `R`. `sl_vcgen` proves it, the separating conjunction keeping track
+postcondition beside the same `R`. `rg_vcgen` proves it, the separating conjunction keeping track
 of what each write leaves alone. Under interference, the member at `R` relies on the environment
 keeping `R` (`frameRely`, in `bump_sl` below). -/
 
@@ -107,7 +107,7 @@ theorem moveInto_sl (x y : LawfulLens σ ℕ) (a b : ℕ) :
     ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
       (moveInto x y : Comp C ℕ) fun n => embed (⌜n = b + a⌝ * ((x ↦ₐ 0) * (y ↦ₐ (b + a))) * R) := by
   unfold moveInto readV writeV
-  sl_vcgen
+  rg_vcgen
 
 /-- The precondition can hold: when updates of `x` and `y` commute, some state satisfies it.
 (When they do not, `x ↦ a ∗ y ↦ b` describes no state at all.) -/
@@ -175,7 +175,7 @@ example (x y : LawfulLens σ ℕ) (a b k : ℕ) :
       (transfer x y k : Comp C Unit)
       fun _ => embed ((⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b'))) * R) := by
   unfold transfer readV writeV
-  sl_vcgen [fun _ _ => ⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b'))]
+  rg_vcgen [fun _ _ => ⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b'))]
 
 /-! ### Threads -/
 
@@ -185,7 +185,7 @@ it. -/
 theorem bump_sl (x : LawfulLens σ ℕ) (n : ℕ) :
     ∀ R, Comp.RGTriple (frameRely (lensFixed x) R) (lensMoves x (· ≤ ·)) (embed ((x ↦ₐ n) * R))
       (Comp.pstep (lensWrite x (· + 1)) : Comp C Unit) fun _ => embed ((x ↦ₐ (n + 1)) * R) := by
-  sl_vcgen
+  rg_vcgen
 
 /-- Two threads, each bumping its own variable. Each relies on its variable staying; the
 other's moves keep it, being within the other's footprint, which the precondition separates from
@@ -195,7 +195,7 @@ example [InfiniteSync C σ] (x y : LawfulLens σ ℕ) (a b : ℕ) :
     ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
       (do let _ ← Comp.par (Comp.pstep (lensWrite x (· + 1))) (Comp.pstep (lensWrite y (· + 1)))
           pure () : Comp C Unit) fun _ => embed ((x ↦ₐ (a + 1)) * (y ↦ₐ (b + 1)) * R) := by
-  sl_vcgen
+  rg_vcgen
 
 end Variables
 
@@ -204,7 +204,7 @@ end Variables
 The tagged value of S1, a number or a boolean, with a points-to through a prism onto each case.
 Two threads each set one case, in parallel. Each relies on the environment keeping its own
 case's focus (`setterFixed`), and the other's write does: it is within the other case's
-footprint, which the precondition separates from this one's. `sl_vcgen` proves it as it does for
+footprint, which the precondition separates from this one's. `rg_vcgen` proves it as it does for
 variables, with no fact about the prisms: the same rules, for a points-to through any setter. -/
 
 section Prisms
@@ -220,7 +220,7 @@ theorem setNum_sl (n m : ℕ) :
       (Set.diagonal Tag ∪ setterWrite asNum fun _ => m) (embed ((asNum ↦ₐ n) * R))
       (Comp.pstep (setterWrite asNum fun _ => m) : Comp C Unit)
       fun _ => embed ((asNum ↦ₐ m) * R) := by
-  sl_vcgen
+  rg_vcgen
 
 /-- Setting the boolean, where the environment keeps it; a no-op if the value is a number. -/
 @[rg_spec]
@@ -229,7 +229,7 @@ theorem setBool_sl (b c : Bool) :
       (Set.diagonal Tag ∪ setterWrite asBool fun _ => c) (embed ((asBool ↦ₐ b) * R))
       (Comp.pstep (setterWrite asBool fun _ => c) : Comp C Unit)
       fun _ => embed ((asBool ↦ₐ c) * R) := by
-  sl_vcgen
+  rg_vcgen
 
 /-- Both cases set in parallel, from one state owned as a number and a boolean. -/
 example [InfiniteSync C Tag] :
@@ -239,7 +239,7 @@ example [InfiniteSync C Tag] :
             (Comp.pstep (setterWrite asBool fun _ => true))
           pure () : Comp C Unit)
       fun _ => embed ((asNum ↦ₐ 5) * (asBool ↦ₐ true) * R) := by
-  sl_vcgen
+  rg_vcgen
 
 end Prisms
 
