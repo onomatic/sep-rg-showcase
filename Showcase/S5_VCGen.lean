@@ -21,6 +21,10 @@ everything `vcgen` does, and more.
 2. **What `vcgen` cannot say.** In `Comp` the state is shared. The same loop is proved while
    other threads act on the counter; a racy version of it is caught, by its guarantee; and two
    threads in parallel are proved one at a time and run in `IO`.
+3. **Contracts and nondeterminism inside programs.** Dafny's `assert`, `assume`, `requires` and
+   `ensures` written into a method, the contract as a program of its own that code refines, and
+   nondeterministic choice (`if *`, `var k :| P k`): statements of the program, commands of the
+   algebra, taken by `rg_vcgen` as any other.
 
 | | `vcgen` | `rg_vcgen` |
 | --- | --- | --- |
@@ -245,7 +249,6 @@ theorem both_le :
     (both : Comp C Unit) ≤ Comp.spec fun _ => atspec
       {x | x.2 false = x.1 false + 1 ∧ x.2 true = x.1 true + 1} := by
   rg_vcgen
-  exact fun _ _ h => h
 
 /-- info: 1 1 -/
 #guard_msgs in
@@ -254,5 +257,112 @@ theorem both_le :
   IO.println s!"{s false} {s true}"
 
 end Parallel
+
+/-! ## 3. Contracts and nondeterminism inside programs
+
+Dafny writes a method's contract into the method, and lets code state what must hold where it
+stands, or what may be assumed, or choose a value nondeterministically. These are statements of
+the program here too (`RGAlgebra.Contracts`), each a command of the algebra, so `rg_vcgen` takes
+them as it takes any other:
+
+* `Comp.assertion p`, Dafny's `assert`: it aborts where `p` fails, so proving the program meets
+  a specification proves `p` there;
+* `Comp.assume p`: the program goes on only where `p` holds;
+* `Comp.method pre post body`, `requires` and `ensures` written into the method: `pre` asserted
+  on entry, `post`, relating the entry state to the exit state (Dafny's `old`), on exit;
+* `Comp.contract r g pre post`, the contract as a program of its own, a specification
+  statement: code meets the contract by refining it, and a program may use the contract where
+  the code is not yet written, or not looked at;
+* `Comp.choice`, Dafny's `if *`, and `Comp.pick P`, Dafny's `var k :| P k`: every choice must
+  meet the specification, and that a value to pick exists is asserted.
+
+Specifying code by contracts written into it is a matter of taste; the specifications of §1 and
+§2 are the same algebra without it. -/
+
+section Contracts
+
+variable {C : Type} [RelyGuaranteeAlgebra C] [Tests C (Set ℕ)] [SyncSteps C ℕ]
+
+/-- An assertion between two steps: an obligation where it stands. -/
+noncomputable def bumpChecked : Comp C Unit := do
+  modify (· + 1)
+  Comp.assertion {s : ℕ | 0 < s}
+  modify (· + 1)
+
+example : (bumpChecked : Comp C Unit) ≤ Comp.spec fun _ => atspec {x | x.2 = x.1 + 2} := by
+  unfold bumpChecked
+  rg_vcgen with grind
+
+/-- An assumption: the runs from below ten are dropped, so what is left withdraws ten exactly.
+That is its power, and its danger. -/
+noncomputable def takeTen : Comp C Unit := do
+  Comp.assume {s : ℕ | 10 ≤ s}
+  modify (· - 10)
+
+example : (takeTen : Comp C Unit) ≤ Comp.spec fun _ => atspec {x | x.2 + 10 = x.1} := by
+  unfold takeTen
+  rg_vcgen with grind
+
+/-- A method with its contract written into it: `requires amt ≤ balance`, and
+`ensures balance + amt = old balance`. -/
+noncomputable def withdrawM (amt : ℕ) : Comp C Unit :=
+  Comp.method {s | amt ≤ s} (fun _ => {x | x.2 + amt = x.1}) (modify (· - amt))
+
+/-- Verified as Dafny verifies it: from a state meeting `requires`, no assertion fails, so in
+particular `ensures` holds on exit. -/
+example (amt : ℕ) : Comp.RGTriple (Set.diagonal ℕ) Set.univ {s | amt ≤ s}
+    (withdrawM amt : Comp C Unit) fun _ => Set.univ := by
+  unfold withdrawM
+  rg_vcgen with grind
+
+/-- The contract alone, as a program. -/
+noncomputable abbrev withdrawContract (amt : ℕ) : Comp C Unit :=
+  Comp.contract (Set.diagonal ℕ) Set.univ {s | amt ≤ s} fun _ => {x | x.2 + amt = x.1}
+
+/-- The code refines its contract. -/
+theorem withdraw_le (amt : ℕ) : (modify (· - amt) : Comp C Unit) ≤ withdrawContract amt := by
+  rg_vcgen with grind
+
+/-- A program written against the contract, the code not looked at: paying twice needs twice
+the amount. -/
+theorem payTwice_contract (amt : ℕ) :
+    (do withdrawContract amt; withdrawContract amt : Comp C Unit) ≤
+      Comp.contract (Set.diagonal ℕ) Set.univ {s | 2 * amt ≤ s}
+        fun _ => {x | x.2 + 2 * amt = x.1} := by
+  rg_vcgen with grind
+
+/-- So the code does the same: substituting code for the contract it refines refines the
+program. -/
+example (amt : ℕ) :
+    (do modify (· - amt); modify (· - amt) : Comp C Unit) ≤
+      Comp.contract (Set.diagonal ℕ) Set.univ {s | 2 * amt ≤ s}
+        fun _ => {x | x.2 + 2 * amt = x.1} :=
+  (Comp.bind_mono (withdraw_le amt) fun _ => withdraw_le amt).trans (payTwice_contract amt)
+
+/-- `if *`: both branches must meet the specification. -/
+example : (Comp.choice (modify (· + 1)) (modify (· + 2)) : Comp C Unit) ≤
+    Comp.spec fun _ => atspec {x | x.1 < x.2 ∧ x.2 ≤ x.1 + 2} := by
+  rg_vcgen with grind
+
+/-- `var k :| k ≤ balance ∧ k % 2 = 0`, then `balance := k`: rounding down to some even number,
+any of them. -/
+noncomputable def toSomeEven : Comp C Unit := do
+  let k ← Comp.pick fun (s k : ℕ) => k ≤ s ∧ k % 2 = 0
+  set k
+
+example : (toSomeEven : Comp C Unit) ≤
+    Comp.spec fun _ => atspec {x | x.2 ≤ x.1 ∧ x.2 % 2 = 0} := by
+  unfold toSomeEven
+  rg_vcgen with grind
+  -- Left: that there is an even number to pick, as Dafny asks. Zero is one.
+  exact fun s => ⟨⟨0, Nat.zero_le s, rfl⟩, by grind⟩
+
+/-- Under interference an assertion is checked where it stands, after what others did: a value
+read stays below the counter while others only increase it. -/
+example : (do let n ← get; modify (· + 1); Comp.assertion {s | n < s} : Comp C Unit) ≤
+    Comp.spec fun _ => rgt up up Set.univ := by
+  rg_vcgen with grind
+
+end Contracts
 
 end Showcase.VCGen
