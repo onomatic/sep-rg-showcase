@@ -1,5 +1,6 @@
 import SepAlg.LensLogic
 import SepAlg.Prism
+import SepAlg.Ghost
 import SepAlg.Tactic
 
 /-!
@@ -26,6 +27,13 @@ lenses, and also prisms, "the contents, if the value is in this shape". Through 
 separation is between the alternatives of a sum, not between locations: the cases of one tagged
 value are owned separately, on the same state, and updated one at a time, by the same rules as
 the bits.
+
+Permissions that count, halves that recombine into the permission to write, are not built in, and
+need not be: they are encoded on an extended state. Any location gets a ghost copy of its value, and
+a permission splits into two halves, the location and the copy. Writing updates both, so it needs
+both; reading needs one. Assertions about the extended state come back to the original one through
+`embed`, pulled back along the map taking a state to its extension: there the halves agree on the
+value.
 
 The tactics are generic too. `sep_solve` is two tactics that know nothing about separation logic:
 `ac_cancel`, cancelling common factors of any monotone associative commutative operator, and
@@ -211,5 +219,122 @@ theorem update_resolves {s : Tag} (hs : s ∈ embed ((asNum ↦ₐ 0) * (asBool 
   cases h : update s with
   | inl n => exact .inl (congrArg _ (hl n (by simp [h, numP, Prism.preview])))
   | inr b => exact .inr (congrArg _ (hr b (by simp [h, boolP, Prism.preview])))
+
+/-! ### Permissions, on an extended state
+
+A resource may own fewer updates than a location's: owning only "set it to `v`" says that the
+location is `v` and lets nothing else change it, and two such resources separate. But they
+duplicate: together they own no more than one does, so they cannot be counted back into the
+permission to write. Counting is encoded by extending the state. Any location of any state, a lens
+`l : LawfulLens σ a`, gets a ghost copy of its value: the extended state is `σ × a`. A permission is
+split into two halves, one owning the location itself (`half l`), the other its copy (`copyL`). The
+two are independent, so the halves separate.
+
+The extended states that matter are the original ones, the copy agreeing with the location:
+`ext s = (s, l.get s)`. A program is taken to the extended state, written so that it keeps the copy agreeing:
+a write of the location writes both, and so needs both halves (`write_triple`); one half's footprint
+does not contain it, so no triple writes from one half (`half_no_triple`). A read needs one half: on
+an extended state, either half's value is the location's (`read_half`, `read_copy`). The resources,
+their footprints and the triples all live on the extended state; statements about the original state
+come back through `embed`, pulled back along `ext`. That is where the halves agree on the value
+(`halves_agree`), which on the extended state alone they need not (`halves_disagree`). Projecting
+forward instead, forgetting the copy, gives a statement about the original program
+(`write_erased`). -/
+
+section Permissions
+
+variable {σ a : Type} (l : LawfulLens σ a)
+
+/-- The original state, in the extended one. -/
+def stateL : LawfulLens (σ × a) σ where
+  get := Prod.fst
+  set p s := (s, p.2)
+  get_set _ _ := rfl
+  set_get _ := rfl
+  set_set _ _ _ := rfl
+
+/-- The ghost copy of the location's value. -/
+def copyL : LawfulLens (σ × a) a where
+  get := Prod.snd
+  set p v := (p.1, v)
+  get_set _ _ := rfl
+  set_get _ := rfl
+  set_set _ _ _ := rfl
+
+/-- One half of the permission: the location itself, in the extended state. -/
+def half : LawfulLens (σ × a) a := lensComp stateL l
+
+/-- An original state, extended: the copy holds the location's value. -/
+def ext (s : σ) : σ × a := (s, l.get s)
+
+/-- Writing the location, on the extended state: both halves. -/
+def writeBoth (w : a) : σ × a → σ × a := setTo (half l) w ∘ setTo copyL w
+
+/-- Writing both halves keeps an extended state extended. -/
+theorem ext_set (s : σ) (w : a) : ext l (l.set s w) = writeBoth l w (ext l s) :=
+  Prod.ext rfl (l.get_set s w)
+
+/-- The halves separate: updates of the location and of its copy commute. -/
+theorem halves_independent : Independent (half l) (copyL (σ := σ)) := fun _ _ _ => rfl
+
+/-- Writing needs both halves, and keeps them. -/
+theorem write_triple (v w : a) :
+    Triple ((half l ↦ₐ v) * (copyL ↦ₐ v)) (writeBoth l w) ((half l ↦ₐ w) * (copyL ↦ₐ w)) :=
+  ((triple_set copyL v w).apply (R := (half l ↦ₐ v) * (copyL ↦ₐ w)) (by sep_solve)).seq
+    ((triple_set (half l) v w).apply (by sep_solve))
+
+/-- One half cannot write: setting the copy commutes with everything the location's half may
+do, but not with writing both. -/
+theorem half_cannot_write (s : σ) {u w : a} (hu : u ≠ w) :
+    writeBoth l w ∉ (basis (half l)).carrier := by
+  intro h
+  have hg : setTo copyL u ∈ (commuteRel (σ × a)).polar (footprint (half l)) :=
+    SymmRel.mem_polar.mpr fun _ ⟨_, hg⟩ => hg ▸ fun _ => rfl
+  have hc : Function.Commute (setTo copyL u) (writeBoth l w) := SymmRel.mem_polar.mp h _ hg
+  exact hu (congrArg Prod.snd (hc (s, w)))
+
+/-- So no triple writes from one half alone, whatever it promises. -/
+theorem half_no_triple (s : σ) {u v w : a} (hu : u ≠ w) (Q : Assertion (closedResource (σ × a))) :
+    ¬ Triple (half l ↦ₐ v) (writeBoth l w) Q :=
+  fun h => half_cannot_write l s hu (h _ rfl).1
+
+/-- On an extended state, the location's half gives the location's value. -/
+theorem read_half {s : σ} {v : a} {R : Assertion (closedResource (σ × a))}
+    (hs : ext l s ∈ embed ((half l ↦ₐ v) * R)) : l.get s = v := by
+  have h := (embed_mul_subset _ _ hs).1
+  rw [embed_pt] at h
+  exact h
+
+/-- So does the copy's half. -/
+theorem read_copy {s : σ} {v : a} {R : Assertion (closedResource (σ × a))}
+    (hs : ext l s ∈ embed ((copyL ↦ₐ v) * R)) : l.get s = v := by
+  have h := (embed_mul_subset _ _ hs).1
+  rw [embed_pt] at h
+  exact h
+
+/-- Pulled back to the original state, the halves agree on the value. -/
+theorem halves_agree {s : σ} {v v' : a} (hs : ext l s ∈ embed ((half l ↦ₐ v) * (copyL ↦ₐ v'))) :
+    v = v' :=
+  (read_half l hs).symm.trans (read_copy l (by rwa [sep_comm] at hs))
+
+/-- On the extended state alone they need not: halves with different values hold together. -/
+theorem halves_disagree (v v' : a) : ∃ r, ((half l ↦ₐ v) * (copyL (σ := σ) ↦ₐ v')) r :=
+  ⟨_, pt_sep_satisfiable (halves_independent l) v v'⟩
+
+/-- The original program meets the specification, pulled back: from a state where both halves
+hold `v`, writing `w` ends where both hold `w`. -/
+theorem write_spec {s : σ} {v w : a} (hs : ext l s ∈ embed ((half l ↦ₐ v) * (copyL ↦ₐ v))) :
+    ext l (l.set s w) ∈ embed ((half l ↦ₐ w) * (copyL ↦ₐ w)) := by
+  rw [ext_set]
+  exact (write_triple l v w).sound hs
+
+/-- Forgetting the copy instead: the write on the extended state implements the original
+write, so the triple projects to the original state. -/
+theorem write_erased {s : σ} {v w : a}
+    (hs : s ∈ stateL.get '' embed ((half l ↦ₐ v) * (copyL (σ := σ) ↦ₐ v))) :
+    l.set s w ∈ stateL.get '' embed ((half l ↦ₐ w) * (copyL (σ := σ) ↦ₐ w)) :=
+  (write_triple l v w).erase (π := stateL) (c := fun s => l.set s w) (funext fun _ => rfl) hs
+
+end Permissions
 
 end Showcase.SepLogic
