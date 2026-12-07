@@ -21,9 +21,11 @@ fine-grained as the updates allow, without changing how the state is represented
 bits of a single natural number are separately owned, and a program setting two of them is
 verified bit by bit, with no algebra of partial integers.
 
-A footprint can also be given by a prism, "the contents, if the value is in this shape". Then
+There is one points-to, `o ↦ₐ v`, for anything with an update of a focus (`SepAlg.Setter`):
+lenses, and also prisms, "the contents, if the value is in this shape". Through prisms,
 separation is between the alternatives of a sum, not between locations: the cases of one tagged
-value are owned separately, on the same state, and updated one at a time.
+value are owned separately, on the same state, and updated one at a time, by the same rules as
+the bits.
 
 The tactics are generic too. `sep_solve` is two tactics that know nothing about separation logic:
 `ac_cancel`, cancelling common factors of any monotone associative commutative operator, and
@@ -116,7 +118,7 @@ def bitL (i : ℕ) : LawfulLens ℕ Bool where
 /-- Updates of different bits commute. -/
 theorem bitL_independent {i j : ℕ} (h : i ≠ j) : Independent (bitL i) (bitL j) :=
   fun g g' n => Nat.eq_of_testBit_eq fun k => by
-    simp only [Lens.over, bitL, testBit_setBit]
+    simp only [toSetter_lens_over, Lens.over, bitL, testBit_setBit]
     split_ifs <;> simp_all
 
 /-- Set bits 0 and 3. -/
@@ -142,76 +144,71 @@ example {n : ℕ} (hn : n ∈ embed ((bitL 0 ↦ₐ false) * (bitL 3 ↦ₐ fals
 
 /-! ### Prisms: separating the cases of a sum
 
-The state is one tagged value, a number or a boolean: exactly one case holds at a time. Each
-case gets a conditional cell through a prism: `leftC n`, "if it is a number, it is `n`", and
-`rightC b`, "if it is a boolean, it is `b`".
+The state is one tagged value, a number or a boolean: exactly one case holds at a time. A
+prism onto each case is a setter, so each case has a points-to: `asNum ↦ₐ n`, "if it is a
+number, it is `n`", and `asBool ↦ₐ b`, "if it is a boolean, it is `b`".
 
-An update through one prism is a no-op when the value is in the other case, so the two cells'
-updates commute, and the cells *separate*, on one and the same state. Their separating
-conjunction owns a number and a boolean, a product, although the state holds only one of
-them. The program updates each case in turn, with no test of which case holds, each step
-verified against its own cell alone; the postcondition then resolves which case it was. -/
+An update through one prism is a no-op when the value is in the other case, so the two
+setters' updates commute, and their points-to *separate*, on one and the same state. Their
+separating conjunction owns a number and a boolean, a product, although the state holds only
+one of them. The program updates each case in turn, with no test of which case holds, each
+step verified against its own points-to alone, by the same rules as the bits above; the
+postcondition then resolves which case it was. -/
 
 abbrev Tag := ℕ ⊕ Bool
 
 /-- The number, if it is one. -/
-def leftP : Prism Tag ℕ where
+def numP : Prism Tag ℕ where
   matchS
     | .inl n => .inl n
     | .inr b => .inr (.inr b)
   build := .inl
 
 /-- The boolean, if it is one. -/
-def rightP : Prism Tag Bool where
+def boolP : Prism Tag Bool where
   matchS
     | .inr b => .inl b
     | .inl n => .inr (.inl n)
   build := .inr
 
-theorem leftP_wf : leftP.WellFormed :=
+theorem numP_wf : numP.WellFormed :=
   ⟨fun _ => rfl, by rintro (_ | _) _ h <;> cases h; rfl, by rintro (_ | _) _ h <;> cases h; rfl⟩
 
-theorem rightP_wf : rightP.WellFormed :=
+theorem boolP_wf : boolP.WellFormed :=
   ⟨fun _ => rfl, by rintro (_ | _) _ h <;> cases h; rfl, by rintro (_ | _) _ h <;> cases h; rfl⟩
 
-/-- `leftC n`: if the value is a number, it is `n`. -/
-abbrev leftC (n : ℕ) := cpt leftP_wf (idLens Tag) n
+/-- Updates of the number, if it is one: otherwise nothing happens. -/
+def asNum : Setter Tag ℕ := prismSetter numP_wf
 
-/-- `rightC b`: if the value is a boolean, it is `b`. -/
-abbrev rightC (b : Bool) := cpt rightP_wf (idLens Tag) b
+/-- Updates of the boolean, if it is one. -/
+def asBool : Setter Tag Bool := prismSetter boolP_wf
 
-/-- Set the number, if it is one: otherwise nothing happens. -/
-def setLeft (n : ℕ) : Tag → Tag := condOver (idLens Tag) leftP fun _ => n
-
-/-- Set the boolean, if it is one. -/
-def setRight (b : Bool) : Tag → Tag := condOver (idLens Tag) rightP fun _ => b
-
-/-- The two cases separate: updating one is a no-op in the other, so the updates commute. -/
-theorem cases_separate (n : ℕ) (b : Bool) :
-    condMapsTo leftP_wf (idLens Tag) n ## condMapsTo rightP_wf (idLens Tag) b :=
-  condMapsTo_D _ _ (fun _ _ s => by cases s <;> rfl) n b
+/-- The two cases are independent: updating one is a no-op in the other, so the updates
+commute. -/
+theorem cases_independent : Independent asNum asBool := fun _ _ s => by cases s <;> rfl
 
 /-- So the precondition is not vacuous: one state, owned as a number and a boolean. -/
-example : ∃ r, (leftC 0 * rightC false) r :=
-  ⟨_, cpt_sep_satisfiable 0 false (cases_separate 0 false)⟩
+example : ∃ r, ((asNum ↦ₐ 0) * (asBool ↦ₐ false)) r :=
+  ⟨_, pt_sep_satisfiable cases_independent 0 false⟩
 
 /-- Update both cases, one at a time, without testing which one holds. -/
-def update : Tag → Tag := setRight true ∘ setLeft 5
+def update : Tag → Tag := setTo asBool true ∘ setTo asNum 5
 
-/-- Each update is verified against its own cell, and applied in the larger context. -/
-theorem update_spec : Triple (leftC 0 * rightC false) update (leftC 5 * rightC true) :=
-  ((triple_condSet leftP_wf (idLens Tag) 0 5).apply (R := leftC 5 * rightC false)
-      (by sep_solve)).seq
-    ((triple_condSet rightP_wf (idLens Tag) false true).apply (by sep_solve))
+/-- Each update is verified against its own points-to, and applied in the larger context. -/
+theorem update_spec :
+    Triple ((asNum ↦ₐ 0) * (asBool ↦ₐ false)) update ((asNum ↦ₐ 5) * (asBool ↦ₐ true)) :=
+  ((triple_set asNum 0 5).apply (R := (asNum ↦ₐ 5) * (asBool ↦ₐ false)) (by sep_solve)).seq
+    ((triple_set asBool false true).apply (by sep_solve))
 
 /-- At the end, the postcondition resolves the case: the value is the new number or the new
 boolean, whichever it was. -/
-theorem update_resolves {s : Tag} (hs : s ∈ embed (leftC 0 * rightC false)) :
+theorem update_resolves {s : Tag} (hs : s ∈ embed ((asNum ↦ₐ 0) * (asBool ↦ₐ false))) :
     update s = .inl 5 ∨ update s = .inr true := by
   obtain ⟨hl, hr⟩ := embed_mul_subset _ _ (update_spec.sound hs)
-  rw [embed_cpt] at hl hr
+  rw [asNum, embed_pt_prism] at hl
+  rw [asBool, embed_pt_prism] at hr
   cases h : update s with
-  | inl n => exact .inl (congrArg _ (hl n (by simp [h, idLens, leftP, Prism.preview])))
-  | inr b => exact .inr (congrArg _ (hr b (by simp [h, idLens, rightP, Prism.preview])))
+  | inl n => exact .inl (congrArg _ (hl n (by simp [h, numP, Prism.preview])))
+  | inr b => exact .inr (congrArg _ (hr b (by simp [h, boolP, Prism.preview])))
 
 end Showcase.SepLogic

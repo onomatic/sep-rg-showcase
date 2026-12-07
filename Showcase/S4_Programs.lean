@@ -96,12 +96,15 @@ example (x y : LawfulLens σ ℕ) (n : ℕ) : (moveInto x y : Comp C ℕ).ret n 
 /-! ### Specifications in separation logic
 
 The specification needs the two variables to be separate, and says so in separation logic:
-`x ↦ a ∗ y ↦ b`. Nothing about the lenses is assumed. `sl_vcgen` proves it, the separating
-conjunction keeping track of what each write leaves alone. -/
+`x ↦ a ∗ y ↦ b`. Nothing about the lenses is assumed. It is not a new kind of specification:
+it is a family of ordinary triples, one for each frame `R`, from `x ↦ a ∗ y ↦ b ∗ R` to the
+postcondition beside the same `R`. `sl_vcgen` proves it, the separating conjunction keeping track
+of what each write leaves alone. Under interference, the member at `R` relies on the environment
+keeping `R` (`frameRely`, in `bump_sl` below). -/
 
 theorem moveInto_sl (x y : LawfulLens σ ℕ) (a b : ℕ) :
-    SLTriple (Set.diagonal σ) Set.univ ((x ↦ₐ a) * (y ↦ₐ b)) (moveInto x y : Comp C ℕ)
-      fun n => ⌜n = b + a⌝ * ((x ↦ₐ 0) * (y ↦ₐ (b + a))) := by
+    ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
+      (moveInto x y : Comp C ℕ) fun n => embed (⌜n = b + a⌝ * ((x ↦ₐ 0) * (y ↦ₐ (b + a))) * R) := by
   unfold moveInto readV writeV
   sl_vcgen
 
@@ -111,14 +114,14 @@ example (x y : LawfulLens σ ℕ) (h : Independent x y) (a b : ℕ) (s₀ : σ) 
     ∃ s, s ∈ (embed ((x ↦ₐ a) * (y ↦ₐ b)) : Set σ) :=
   ⟨_, _, pt_sep_satisfiable h a b, s₀, rfl⟩
 
-/-- So it works as a precondition given by a test: from the states where `x` holds `a` and `y`
-holds `b`, separately, `moveInto` ends where `x` is `0` and `y` is `a + b`. -/
+/-- The specification is a family of ordinary triples, one for each frame. At the empty frame:
+from the states where `x` holds `a` and `y` holds `b`, separately, `moveInto` ends where `x` is
+`0` and `y` is `a + b`. -/
 example (x y : LawfulLens σ ℕ) (a b : ℕ) :
     Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b)))
       (moveInto x y : Comp C ℕ)
-      fun n => embed (⌜n = b + a⌝ * ((x ↦ₐ 0) * (y ↦ₐ (b + a))) * 1) :=
-  (moveInto_sl x y a b).rgTriple subset_rfl subset_rfl (stableFrame_of_subset_diagonal subset_rfl)
-    (mul_one _).symm
+      fun n => embed (⌜n = b + a⌝ * ((x ↦ₐ 0) * (y ↦ₐ (b + a)))) := by
+  simpa only [mul_one] using moveInto_sl (C := C) x y a b 1
 
 /-! ### Control flow -/
 
@@ -167,8 +170,9 @@ noncomputable def transfer (x y : LawfulLens σ ℕ) (k : ℕ) : Comp C Unit := 
 
 /-- The total is kept: the invariant says so, of the separate variables. -/
 example (x y : LawfulLens σ ℕ) (a b k : ℕ) :
-    SLTriple (Set.diagonal σ) Set.univ ((x ↦ₐ a) * (y ↦ₐ b)) (transfer x y k : Comp C Unit)
-      fun _ => ⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b')) := by
+    ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
+      (transfer x y k : Comp C Unit)
+      fun _ => embed ((⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b'))) * R) := by
   unfold transfer readV writeV
   sl_vcgen [fun _ _ => ⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b'))]
 
@@ -178,17 +182,16 @@ example (x y : LawfulLens σ ℕ) (a b k : ℕ) :
 it. -/
 @[rg_spec]
 theorem bump_sl (x : LawfulLens σ ℕ) (n : ℕ) :
-    SLTriple (lensFixed x) (lensMoves x (· ≤ ·)) (x ↦ₐ n)
-      (Comp.pstep (lensWrite x (· + 1)) : Comp C Unit) fun _ => x ↦ₐ (n + 1) := by
+    ∀ R, Comp.RGTriple (frameRely (lensFixed x) R) (lensMoves x (· ≤ ·)) (embed ((x ↦ₐ n) * R))
+      (Comp.pstep (lensWrite x (· + 1)) : Comp C Unit) fun _ => embed ((x ↦ₐ (n + 1)) * R) := by
   sl_vcgen
 
 /-- Two threads, each bumping its own variable. Their rely conditions, that each thread's moves
 leave the other's variable alone, are what independence of the lenses says. -/
 example [InfiniteSync C σ] (x y : LawfulLens σ ℕ) (h : Independent x y) (a b : ℕ) :
-    SLTriple (Set.diagonal σ) Set.univ ((x ↦ₐ a) * (y ↦ₐ b))
+    ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
       (do let _ ← Comp.par (Comp.pstep (lensWrite x (· + 1))) (Comp.pstep (lensWrite y (· + 1)))
-          pure () : Comp C Unit)
-      fun _ => (x ↦ₐ (a + 1)) * (y ↦ₐ (b + 1)) := by
+          pure () : Comp C Unit) fun _ => embed ((x ↦ₐ (a + 1)) * (y ↦ₐ (b + 1)) * R) := by
   sl_vcgen
   all_goals
     rintro ⟨s, t⟩ (hd | ⟨c, -, ht⟩)
