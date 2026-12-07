@@ -153,7 +153,8 @@ setters' updates commute, and their points-to *separate*, on one and the same st
 separating conjunction owns a number and a boolean, a product, although the state holds only
 one of them. The program updates each case in turn, with no test of which case holds, each
 step verified against its own points-to alone, by the same rules as the bits above; the
-postcondition then resolves which case it was. -/
+postcondition then resolves which case it was. S4 updates the two cases in parallel, one thread
+each. -/
 
 abbrev Tag := ℕ ⊕ Bool
 

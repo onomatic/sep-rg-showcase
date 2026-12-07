@@ -1,5 +1,6 @@
 import RGAlgebra
 import SepRG
+import Showcase.S1_SepLogic
 
 /-!
 # 4. Ordinary monadic Lean code, with a rely-guarantee semantics
@@ -206,6 +207,51 @@ example [InfiniteSync C σ] (x y : LawfulLens σ ℕ) (h : Independent x y) (a b
             y.get (x.set s c) = y.get s)
 
 end Variables
+
+/-! ### Threads through prisms
+
+The tagged value of S1, a number or a boolean, with a points-to through a prism onto each case.
+Two threads each set one case, in parallel. Each relies on the environment keeping its own
+case's focus (`setterFixed`), and the other's write does: through the other case's prism, it is
+a no-op in this case, so the two commute (`cases_independent`). `sl_vcgen` proves it as it does
+for variables: the same rules, for a points-to through any setter. -/
+
+section Prisms
+
+open Showcase.SepLogic (Tag asNum asBool cases_independent)
+
+variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set Tag)] [SyncSteps C Tag]
+
+/-- Setting the number, where the environment keeps it; a no-op if the value is a boolean. -/
+@[rg_spec]
+theorem setNum_sl (n m : ℕ) :
+    ∀ R, Comp.RGTriple (frameRely (setterFixed asNum) R)
+      (Set.diagonal Tag ∪ setterWrite asNum fun _ => m) (embed ((asNum ↦ₐ n) * R))
+      (Comp.pstep (setterWrite asNum fun _ => m) : Comp C Unit)
+      fun _ => embed ((asNum ↦ₐ m) * R) := by
+  sl_vcgen
+
+/-- Setting the boolean, where the environment keeps it; a no-op if the value is a number. -/
+@[rg_spec]
+theorem setBool_sl (b c : Bool) :
+    ∀ R, Comp.RGTriple (frameRely (setterFixed asBool) R)
+      (Set.diagonal Tag ∪ setterWrite asBool fun _ => c) (embed ((asBool ↦ₐ b) * R))
+      (Comp.pstep (setterWrite asBool fun _ => c) : Comp C Unit)
+      fun _ => embed ((asBool ↦ₐ c) * R) := by
+  sl_vcgen
+
+/-- Both cases set in parallel, from one state owned as a number and a boolean. -/
+example [InfiniteSync C Tag] :
+    ∀ R, Comp.RGTriple (Set.diagonal Tag) Set.univ
+      (embed ((asNum ↦ₐ 0) * (asBool ↦ₐ false) * R))
+      (do let _ ← Comp.par (Comp.pstep (setterWrite asNum fun _ => 5))
+            (Comp.pstep (setterWrite asBool fun _ => true))
+          pure () : Comp C Unit)
+      fun _ => embed ((asNum ↦ₐ 5) * (asBool ↦ₐ true) * R) := by
+  have := cases_independent
+  sl_vcgen
+
+end Prisms
 
 /-! ## 2. Code written in other monads
 
