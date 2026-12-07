@@ -1,6 +1,7 @@
 import SepAlg.LensLogic
 import SepAlg.Prism
 import SepAlg.Ghost
+import SepRG.SLSplit
 import SepAlg.Tactic
 
 /-!
@@ -28,12 +29,12 @@ separation is between the alternatives of a sum, not between locations: the case
 value are owned separately, on the same state, and updated one at a time, by the same rules as
 the bits.
 
-Permissions that count, halves that recombine into the permission to write, are not built in, and
-need not be: they are encoded on an extended state. Any location gets a ghost copy of its value, and
-a permission splits into two halves, the location and the copy. Writing updates both, so it needs
-both; reading needs one. Assertions about the extended state come back to the original one through
-`embed`, pulled back along the map taking a state to its extension: there the halves agree on the
-value.
+Fractional permissions, shares that split and recombine into the permission to write, are not
+built in, and need not be: they are encoded on an extended state, holding a copy of the state
+for each share. A share of an address is that address in some of the copies, so ownership is
+per address; writing needs every copy, reading one. Assertions about the extended state come
+back to the original one through `embed`, pulled back along the map copying a state everywhere:
+there the shares agree on the value.
 
 The tactics are generic too. `sep_solve` is two tactics that know nothing about separation logic:
 `ac_cancel`, cancelling common factors of any monotone associative commutative operator, and
@@ -43,6 +44,7 @@ The tactics are generic too. `sep_solve` is two tactics that know nothing about 
 namespace Showcase.SepLogic
 
 open SepAlg SepAlg.LensRes Optics PointedResource
+open SepRG (sliceLens isCompl_slice pt_split_slice)
 
 /-! ### Entailments over any resource algebra -/
 
@@ -220,121 +222,146 @@ theorem update_resolves {s : Tag} (hs : s ∈ embed ((asNum ↦ₐ 0) * (asBool 
   | inl n => exact .inl (congrArg _ (hl n (by simp [h, numP, Prism.preview])))
   | inr b => exact .inr (congrArg _ (hr b (by simp [h, boolP, Prism.preview])))
 
-/-! ### Permissions, on an extended state
+/-! ### Fractional permissions, per address
 
 A resource may own fewer updates than a location's: owning only "set it to `v`" says that the
 location is `v` and lets nothing else change it, and two such resources separate. But they
-duplicate: together they own no more than one does, so they cannot be counted back into the
-permission to write. Counting is encoded by extending the state. Any location of any state, a
-lens `l : LawfulLens σ a`, gets a ghost copy of its value: the extended state is `σ × a`. A
-permission is split into two halves, one owning the location itself (`half l`), the other its
-copy (`copyL`). The two are independent, so the halves separate.
+duplicate, so they cannot be counted back into the permission to write. Counting is encoded
+by extending the state, for every location at once, here for a heap `Heap = ℕ → Bool`.
 
-The extended states that matter are the original ones, the copy agreeing with the location:
-`ext s = (s, l.get s)`. A program is taken to the extended state, written so that it keeps the
-copy agreeing: a write of the location writes both, and so needs both halves (`write_triple`);
-one half's footprint does not contain it, so no triple writes from one half (`half_no_triple`).
-A read needs one half: on an extended state, either half's value is the location's
-(`read_half`, `read_copy`). The resources, their footprints and the triples all live on the
-extended state; statements about the original state come back through `embed`, pulled back
-along `ext`. That is where the halves agree on the value (`halves_agree`), which on the
-extended state alone they need not (`halves_disagree`). Projecting forward instead, forgetting
-the copy, gives a statement about the original program (`write_erased`). -/
+The extended state holds copies of the heap, one for each share: `Shared = ℕ → Heap`, and a
+heap is extended by copying it everywhere (`extH`). A share is a set `S` of copy indices, and
+owning share `S` of address `x` is owning `x` in the copies in `S`: the lens `share x S`, the
+column of `x` across the copies (`column x`) restricted to `S` (`sliceLens`). So ownership is per
+address: different addresses' shares separate whatever the shares (`shares_independent`), and
+one address's shares split and join as slices do, the whole being every copy
+(`full_split`). A share splits again, as a function-valued lens of its own: there is no least
+share.
 
-section Permissions
+Writing `x` writes it in every copy (`writeAll`), keeping an extension one (`extH_update`). It
+needs the full permission (`write_triple`); a share short of the whole cannot do it
+(`share_no_triple`). Any share reads `x` (`read_share`). The resources, footprints and triples
+live on the extended state; statements about the heap come back through `embed`, pulled back
+along `extH` (`write_spec`), where shares agree on the value (`shares_agree`). -/
 
-variable {σ a : Type} (l : LawfulLens σ a)
+section Fractions
 
-/-- The original state, in the extended one. -/
-def stateL : LawfulLens (σ × a) σ where
-  get := Prod.fst
-  set p s := (s, p.2)
-  get_set _ _ := rfl
-  set_get _ := rfl
-  set_set _ _ _ := rfl
+/-- A heap: a boolean at each address. -/
+abbrev Heap := ℕ → Bool
 
-/-- The ghost copy of the location's value. -/
-def copyL : LawfulLens (σ × a) a where
-  get := Prod.snd
-  set p v := (p.1, v)
-  get_set _ _ := rfl
-  set_get _ := rfl
-  set_set _ _ _ := rfl
+/-- The extended state: copies of the heap, one for each share. -/
+abbrev Shared := ℕ → Heap
 
-/-- One half of the permission: the location itself, in the extended state. -/
-def half : LawfulLens (σ × a) a := lensComp stateL l
+/-- A heap, extended: every copy is it. -/
+def extH (h : Heap) : Shared := fun _ => h
 
-/-- An original state, extended: the copy holds the location's value. -/
-def ext (s : σ) : σ × a := (s, l.get s)
+/-- Address `x` in every copy: a column of the extended state. -/
+def column (x : ℕ) : LawfulLens Shared (ℕ → Bool) where
+  get t i := t i x
+  set t f i := Function.update (t i) x (f i)
+  get_set _ _ := funext fun _ => Function.update_self ..
+  set_get t := funext fun i => Function.update_eq_self x (t i)
+  set_set _ _ _ := funext fun _ => Function.update_idem ..
 
-/-- Writing the location, on the extended state: both halves. -/
-def writeBoth (w : a) : σ × a → σ × a := setTo (half l) w ∘ setTo copyL w
+/-- Share `S` of address `x`: its copies in `S`. -/
+noncomputable def share (x : ℕ) (S : Set ℕ) : LawfulLens Shared (S → Bool) :=
+  lensComp (column x) (sliceLens S)
 
-/-- Writing both halves keeps an extended state extended. -/
-theorem ext_set (s : σ) (w : a) : ext l (l.set s w) = writeBoth l w (ext l s) :=
-  Prod.ext rfl (l.get_set s w)
+/-- Owning share `S` of address `x`, which holds `v`. -/
+noncomputable abbrev owns (x : ℕ) (S : Set ℕ) (v : Bool) : Assertion (closedResource Shared) :=
+  share x S ↦ₐ fun _ => v
 
-/-- The halves separate: updates of the location and of its copy commute. -/
-theorem halves_independent : Independent (half l) (copyL (σ := σ)) := fun _ _ _ => rfl
+/-- Owning all of address `x`, which holds `v`: the permission to write. -/
+abbrev full (x : ℕ) (v : Bool) : Assertion (closedResource Shared) := column x ↦ₐ fun _ => v
 
-/-- Writing needs both halves, and keeps them. -/
-theorem write_triple (v w : a) :
-    Triple ((half l ↦ₐ v) * (copyL ↦ₐ v)) (writeBoth l w) ((half l ↦ₐ w) * (copyL ↦ₐ w)) :=
-  ((triple_set copyL v w).apply (R := (half l ↦ₐ v) * (copyL ↦ₐ w)) (by sep_solve)).seq
-    ((triple_set (half l) v w).apply (by sep_solve))
+/-- The full permission is any share beside the rest. -/
+theorem full_split (x : ℕ) (S : Set ℕ) (v : Bool) : full x v = owns x S v * owns x Sᶜ v :=
+  pt_split_slice (column x) S _
 
-/-- One half cannot write: setting the copy commutes with everything the location's half may
-do, but not with writing both. -/
-theorem half_cannot_write (s : σ) {u w : a} (hu : u ≠ w) :
-    writeBoth l w ∉ (basis (half l)).carrier := by
-  intro h
-  have hg : setTo copyL u ∈ (commuteRel (σ × a)).polar (footprint (half l)) :=
-    SymmRel.mem_polar.mpr fun _ ⟨_, hg⟩ => hg ▸ fun _ => rfl
-  have hc : Function.Commute (setTo copyL u) (writeBoth l w) := SymmRel.mem_polar.mp h _ hg
-  exact hu (congrArg Prod.snd (hc (s, w)))
+/-- Columns at different addresses are independent. -/
+theorem column_independent {x y : ℕ} (h : x ≠ y) : Independent (column x) (column y) :=
+  fun f g t => funext fun i => by
+    simp [Lens.over, column, Function.update_of_ne h, Function.update_of_ne (Ne.symm h),
+      Function.update_comm h]
 
-/-- So no triple writes from one half alone, whatever it promises. -/
-theorem half_no_triple (s : σ) {u v w : a} (hu : u ≠ w) (Q : Assertion (closedResource (σ × a))) :
-    ¬ Triple (half l ↦ₐ v) (writeBoth l w) Q :=
-  fun h => half_cannot_write l s hu (h _ rfl).1
+/-- So shares at different addresses separate, whatever the shares. -/
+theorem shares_independent {x y : ℕ} (h : x ≠ y) (S T : Set ℕ) :
+    Independent (share x S) (share y T) :=
+  fun f g => column_independent h ((sliceLens S).over f) ((sliceLens T).over g)
 
-/-- On an extended state, the location's half gives the location's value. -/
-theorem read_half {s : σ} {v : a} {R : Assertion (closedResource (σ × a))}
-    (hs : ext l s ∈ embed ((half l ↦ₐ v) * R)) : l.get s = v := by
-  have h := (embed_mul_subset _ _ hs).1
-  rw [embed_pt] at h
-  exact h
+/-- Writing address `x`, extended: in every copy. -/
+def writeAll (x : ℕ) (w : Bool) : Shared → Shared := setTo (column x) fun _ => w
 
-/-- So does the copy's half. -/
-theorem read_copy {s : σ} {v : a} {R : Assertion (closedResource (σ × a))}
-    (hs : ext l s ∈ embed ((copyL ↦ₐ v) * R)) : l.get s = v := by
-  have h := (embed_mul_subset _ _ hs).1
-  rw [embed_pt] at h
-  exact h
+/-- Writing every copy keeps a heap's extension one: the heap written, extended. -/
+theorem extH_update (h : Heap) (x : ℕ) (w : Bool) :
+    extH (Function.update h x w) = writeAll x w (extH h) := rfl
 
-/-- Pulled back to the original state, the halves agree on the value. -/
-theorem halves_agree {s : σ} {v v' : a} (hs : ext l s ∈ embed ((half l ↦ₐ v) * (copyL ↦ₐ v'))) :
-    v = v' :=
-  (read_half l hs).symm.trans (read_copy l (by rwa [sep_comm] at hs))
+/-- Writing needs the full permission. -/
+theorem write_triple (x : ℕ) (v w : Bool) : Triple (full x v) (writeAll x w) (full x w) :=
+  triple_set (column x) _ _
 
-/-- On the extended state alone they need not: halves with different values hold together. -/
-theorem halves_disagree (v v' : a) : ∃ r, ((half l ↦ₐ v) * (copyL (σ := σ) ↦ₐ v')) r :=
-  ⟨_, pt_sep_satisfiable (halves_independent l) v v'⟩
+/-- A share short of the whole cannot write: writing the rest of the copies commutes with
+everything the share may do, but not with writing every copy. -/
+theorem share_cannot_write {x j : ℕ} {S : Set ℕ} (hj : j ∉ S) (w : Bool) (h : Heap) :
+    writeAll x w ∉ (basis (share x S)).carrier := by
+  intro hw
+  have hind : Independent (share x S) (share x Sᶜ) :=
+    SepAlg.Independent.lensComp (isCompl_slice S).indep (column x)
+  have hg : setTo (share x Sᶜ) (fun _ => !w) ∈
+      (commuteRel Shared).polar (footprint (share x S)) :=
+    SymmRel.mem_polar.mpr fun _ ⟨g, hg⟩ => hg ▸ hind g _
+  have hc : Function.Commute (setTo (share x Sᶜ) (fun _ => !w)) (writeAll x w) :=
+    SymmRel.mem_polar.mp hw _ hg
+  have := congrFun (congrFun (hc (extH h)) j) x
+  simp [setTo_lens, writeAll, share, column, lensComp, Lens.comp, sliceLens, hj] at this
 
-/-- The original program meets the specification, pulled back: from a state where both halves
-hold `v`, writing `w` ends where both hold `w`. -/
-theorem write_spec {s : σ} {v w : a} (hs : ext l s ∈ embed ((half l ↦ₐ v) * (copyL ↦ₐ v))) :
-    ext l (l.set s w) ∈ embed ((half l ↦ₐ w) * (copyL ↦ₐ w)) := by
-  rw [ext_set]
-  exact (write_triple l v w).sound hs
+/-- So no triple writes from a share short of the whole. -/
+theorem share_no_triple {x j : ℕ} {S : Set ℕ} (hj : j ∉ S) (v w : Bool)
+    (Q : Assertion (closedResource Shared)) : ¬ Triple (owns x S v) (writeAll x w) Q :=
+  fun ht => share_cannot_write hj w (fun _ => v) (ht _ rfl).1
 
-/-- Forgetting the copy instead: the write on the extended state implements the original
-write, so the triple projects to the original state. -/
-theorem write_erased {s : σ} {v w : a}
-    (hs : s ∈ stateL.get '' embed ((half l ↦ₐ v) * (copyL (σ := σ) ↦ₐ v))) :
-    l.set s w ∈ stateL.get '' embed ((half l ↦ₐ w) * (copyL (σ := σ) ↦ₐ w)) :=
-  (write_triple l v w).erase (π := stateL) (c := fun s => l.set s w) (funext fun _ => rfl) hs
+/-- A share reads the address. -/
+theorem read_share {h : Heap} {x : ℕ} {S : Set ℕ} {v : Bool} {R} (i : S)
+    (hs : extH h ∈ embed (owns x S v * R)) : h x = v := by
+  have h' := (embed_mul_subset _ _ hs).1
+  rw [embed_pt] at h'
+  exact congrFun h' i
 
-end Permissions
+/-- Back on the heap: from the full permission at `x`, beside anything, writing `w` there ends
+with it, beside the same. -/
+theorem write_spec {h : Heap} {x : ℕ} {v w : Bool} {R : Assertion (closedResource Shared)}
+    (hs : extH h ∈ embed (full x v * R)) : extH (Function.update h x w) ∈ embed (full x w * R) := by
+  rw [extH_update]
+  exact (write_triple x v w).frame.sound hs
+
+/-- Pulled back to the heap, shares agree on the value. -/
+theorem shares_agree {h : Heap} {x : ℕ} {S T : Set ℕ} {v v' : Bool} (i : S) (j : T)
+    (hs : extH h ∈ embed (owns x S v * owns x T v')) : v = v' :=
+  (read_share i hs).symm.trans (read_share j (by rwa [sep_comm] at hs))
+
+/-- The even copies. -/
+def evens : Set ℕ := {i | i % 2 = 0}
+
+/-- Two readers of address 0, the even and the odd copies, beside a writer of address 1: the
+writer writes, and the readers are its frame. -/
+example : Triple (owns 0 evens true * owns 0 evensᶜ true * full 1 false) (writeAll 1 true)
+    (owns 0 evens true * owns 0 evensᶜ true * full 1 true) :=
+  (write_triple 1 false true).apply (by sep_solve)
+
+/-- The readers recombine, and then may write. -/
+example : Triple (owns 0 evens true * owns 0 evensᶜ true) (writeAll 0 false) (full 0 false) := by
+  rw [← full_split]
+  exact write_triple 0 true false
+
+/-- A share splits again, as a share of its own: the evens into the multiples of four and the
+rest. -/
+example (v : Bool) : owns 0 evens v =
+    (lensComp (share 0 evens) (sliceLens (c := Bool) {i : evens | (i : ℕ) % 4 = 0}) ↦ₐ
+        fun _ => v) *
+      (lensComp (share 0 evens) (sliceLens (c := Bool) {i : evens | (i : ℕ) % 4 = 0}ᶜ) ↦ₐ
+        fun _ => v) :=
+  pt_split_slice (share 0 evens) _ _
+
+end Fractions
 
 end Showcase.SepLogic
