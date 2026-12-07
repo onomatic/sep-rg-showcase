@@ -48,8 +48,8 @@ end CompPrograms
 /-! ### Variables, reduced to commands
 
 The state is opaque: a variable is any lawful lens onto part of it, and reading and writing go
-through the lens. A program says nothing about how the state is laid out; it needs only lenses
-for the variables it uses.
+through the lens (`load`, `store`, `storeWith`). A program says nothing about how the state is
+laid out; it needs only lenses for the variables it uses.
 
 A program reduces to commands mechanically: the runs returning `n` are a term of the algebra in
 which
@@ -63,13 +63,6 @@ section Variables
 
 variable {σ : Type} {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set σ)] [SyncSteps C σ]
 
-/-- Read a variable. -/
-noncomputable def readV {a : Type} (x : LawfulLens σ a) : Comp C a := Comp.read x.get
-
-/-- Write a variable. -/
-noncomputable def writeV {a : Type} (x : LawfulLens σ a) (v : a) : Comp C Unit :=
-  Comp.pstep (lensWrite x fun _ => v)
-
 omit [Tests C (Set σ)] [SyncSteps C σ] in
 /-- Reading, then continuing: the runs are those starting with each value, then continuing. -/
 theorem read_bind_ret {α β γ : Type} [SeqTests C (Set α)] (f : α → β) (k : β → Comp C γ)
@@ -78,17 +71,17 @@ theorem read_bind_ret {α β γ : Type} [SeqTests C (Set α)] (f : α → β) (k
 
 /-- Add `x` into `y`, set `x` to zero, and return the new `y`. -/
 noncomputable def moveInto (x y : LawfulLens σ ℕ) : Comp C ℕ := do
-  let a ← readV x
-  let b ← readV y
-  writeV y (b + a)
-  writeV x 0
-  readV y
+  let a ← load x
+  let b ← load y
+  store y (b + a)
+  store x 0
+  load y
 
 /-- The runs of `moveInto` returning `n`, as a term of the algebra. -/
 example (x y : LawfulLens σ ℕ) (n : ℕ) : (moveInto x y : Comp C ℕ).ret n =
     ⨆ a, τ {s | x.get s = a} ⨾ ⨆ b, τ {s | y.get s = b} ⨾
       (pstep (lensWrite y fun _ => b + a) ⨾ (pstep (lensWrite x fun _ => 0) ⨾ τ {s | y.get s = n})) := by
-  simp only [moveInto, readV, writeV, Comp.pstep, read_bind_ret, Comp.cmd_bind_ret]
+  simp only [moveInto, load, store, Comp.pstep, read_bind_ret, Comp.cmd_bind_ret]
   rfl
 
 /-! ### Specifications in separation logic
@@ -103,7 +96,7 @@ keeping `R` (`frameRely`, in `bump_sl` below). -/
 theorem moveInto_sl (x y : LawfulLens σ ℕ) (a b : ℕ) :
     ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
       (moveInto x y : Comp C ℕ) fun n => embed (⌜n = b + a⌝ * ((x ↦ₐ 0) * (y ↦ₐ (b + a))) * R) := by
-  unfold moveInto readV writeV
+  unfold moveInto
   rg_vcgen
 
 /-- The precondition can hold: when updates of `x` and `y` commute, some state satisfies it.
@@ -125,13 +118,13 @@ example (x y : LawfulLens σ ℕ) (a b : ℕ) :
 
 /-- Decrement `x` if it is positive. -/
 noncomputable def decIfPos (x : LawfulLens σ ℕ) : Comp C Unit := do
-  let a ← readV x
-  if 0 < a then writeV x (a - 1)
+  let a ← load x
+  if 0 < a then store x (a - 1)
 
 /-- The conditional is a case split on the value read. -/
 example (x : LawfulLens σ ℕ) : (decIfPos x : Comp C Unit).ret () =
     ⨆ a, τ {s | x.get s = a} ⨾ (if 0 < a then pstep (lensWrite x fun _ => a - 1) else nil) := by
-  simp only [decIfPos, readV, writeV, Comp.pstep, read_bind_ret]
+  simp only [decIfPos, load, store, Comp.pstep, read_bind_ret]
   refine iSup_congr fun a => ?_
   split_ifs
   · rfl
@@ -144,10 +137,10 @@ loop carries (`Comp.loop`); a `for` loop over a list unrolls into sequential com
 
 /-- One iteration: stop at zero, otherwise count down and go on. -/
 noncomputable def drainStep (x : LawfulLens σ ℕ) (_ : Unit) : Comp C (Unit ⊕ Unit) := do
-  let a ← readV x
+  let a ← load x
   if a = 0 then pure (.inr ())
   else do
-    writeV x (a - 1)
+    store x (a - 1)
     pure (.inl ())
 
 /-- Count `x` down to zero. -/
@@ -160,18 +153,18 @@ example (x : LawfulLens σ ℕ) :
 /-- Move units from `x` to `y`, `k` times. -/
 noncomputable def transfer (x y : LawfulLens σ ℕ) (k : ℕ) : Comp C Unit := do
   for _ in List.range k do
-    let a ← readV x
+    let a ← load x
     if 0 < a then
-      writeV x (a - 1)
-      let b ← readV y
-      writeV y (b + 1)
+      store x (a - 1)
+      let b ← load y
+      store y (b + 1)
 
 /-- The total is kept: the invariant says so, of the separate variables. -/
 example (x y : LawfulLens σ ℕ) (a b k : ℕ) :
     ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
       (transfer x y k : Comp C Unit)
       fun _ => embed ((⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b'))) * R) := by
-  unfold transfer readV writeV
+  unfold transfer
   rg_vcgen [fun _ _ => ⨆ a', ⨆ b', ⌜a' + b' = a + b⌝ * ((x ↦ₐ a') * (y ↦ₐ b'))]
 
 /-! ### Threads -/
@@ -181,7 +174,7 @@ it. -/
 @[rg_spec]
 theorem bump_sl (x : LawfulLens σ ℕ) (n : ℕ) :
     ∀ R, Comp.RGTriple (frameRely (lensFixed x) R) (lensMoves x (· ≤ ·)) (embed ((x ↦ₐ n) * R))
-      (Comp.pstep (lensWrite x (· + 1)) : Comp C Unit) fun _ => embed ((x ↦ₐ (n + 1)) * R) := by
+      (storeWith x (· + 1) : Comp C Unit) fun _ => embed ((x ↦ₐ (n + 1)) * R) := by
   rg_vcgen
 
 /-- Two threads, each bumping its own variable. Each relies on its variable staying; the
@@ -190,7 +183,7 @@ this one's. Nothing about the lenses is assumed: where their updates do not comm
 precondition describes no state. -/
 example [InfiniteSync C σ] (x y : LawfulLens σ ℕ) (a b : ℕ) :
     ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
-      (do let _ ← Comp.par (Comp.pstep (lensWrite x (· + 1))) (Comp.pstep (lensWrite y (· + 1)))
+      (do let _ ← Comp.par (storeWith x (· + 1)) (storeWith y (· + 1))
           pure () : Comp C Unit) fun _ => embed ((x ↦ₐ (a + 1)) * (y ↦ₐ (b + 1)) * R) := by
   rg_vcgen
 

@@ -16,7 +16,8 @@ C02D  D0 FB    BNE $C02A
 store the accumulator at the index, step the index, and go round until it wraps to zero.
 
 * **The program** is ordinary code in `Comp` (S4): a `repeat` loop over the machine's state,
-  each instruction a read or a padded step.
+  each instruction a load or a store, a store being one step of the program with the device
+  free to act around it.
 * **Its specification** is in separation logic (S1, S4): from zero in the accumulator and the
   index, the zero page ends cleared, beside any frame. It owns the registers it uses and the
   zero page, and nothing else: the device's register is in no assertion of it.
@@ -81,11 +82,11 @@ variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set Machine)] [SyncSteps
 /-- `STA $00,X; INX; BNE`. -/
 noncomputable def clearZp : Comp C Unit := do
   repeat
-    let x ← Comp.read xL.get
-    let a ← Comp.read aL.get
-    Comp.pstep (lensWrite zpL fun z => Function.update z x a)
-    Comp.pstep (lensWrite xL fun x => (x + 1) % 256)
-    if (← Comp.read xL.get) = 0 then break
+    let x ← load xL
+    let a ← load aL
+    storeWith zpL fun z => Function.update z x a
+    storeWith xL fun x => (x + 1) % 256
+    if (← load xL) = 0 then break
 
 /-- The zero page with its first `n` bytes cleared. -/
 def cleared (n : ℕ) (z : ℕ → ℕ) (i : ℕ) : ℕ := if i < n then 0 else z i
@@ -141,8 +142,8 @@ variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set Machine)] [SyncSteps
 
 /-- The device: it bumps its register, twice. -/
 noncomputable def device : Comp C Unit := do
-  Comp.pstep (lensWrite devL (· + 1))
-  Comp.pstep (lensWrite devL (· + 1))
+  storeWith devL (· + 1)
+  storeWith devL (· + 1)
 
 /-- The device owns its register, and relies on the processor leaving it alone. -/
 @[rg_spec]
