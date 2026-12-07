@@ -6,15 +6,16 @@ import Obs
 ## The problem
 
 The algebra of section 2 is large. The classes the rest of the development uses ask for
-**80 laws**, beyond those of a completely distributive lattice:
+**74 laws**, beyond those of a completely distributive lattice (each a field of a class that is
+a proposition; counted below, by `lawCount`):
 
 | class | laws |
 | --- | --- |
 | `SeqAlgebra`, `RelyGuaranteeAlgebra` | 20 |
 | `SeqTests`, `Tests` | 5 |
 | `Steps`, `SyncSteps`, `AtomicSteps`, `InfiniteSync` | 27 |
-| `StateMaps` (along onto maps of states, used by data refinement) | 18 |
-| `SubsetMaps` (along inclusions of subsets) | 10 |
+| `StateMaps` (along onto maps of states, used by data refinement) | 15 |
+| `SubsetMaps` (along inclusions of subsets) | 7 |
 
 Checking these directly for a semantics, say traces, means one long proof per law, each
 re-deriving the same facts about traces, and redoing all of it for the next semantics (with
@@ -45,22 +46,53 @@ Start from something much simpler, and lift.
 ## The result
 
 Every law is proved once, generically, from properties of the observations. A semantics
-provides **30 laws** instead of 80, each a simple fact about its observations:
+provides **26 laws** instead of 74, each a simple fact about its observations:
 
 | class | laws | what it says |
 | --- | --- | --- |
 | `SeqObs` | 7 | a category, with infinite observations having no target |
-| `IndexedObs` | 14 | relabelling states and labels is a functor (4), functorial (3), lifts prefixes and continuations (2), preserves weak pullbacks (1); prefixes are linear, concatenation cancels on the left, a unit has no proper prefix, only units map to units (4) |
+| `IndexedObs` | 10 | relabelling states and labels is a functor, compatible with sources and targets (3), lifts prefixes and continuations (2), preserves weak pullbacks (1); prefixes are linear, concatenation cancels on the left, a unit has no proper prefix, only units map to units (4) |
 | `StepObs` | 6 | an observation is a unit or a step followed by an observation |
 | `CompleteSteps` | 3 | observations are determined by, and are limits of, their finite prefixes |
 
 Runs, finite or infinite, are one instance (`Obs.Run`). Another baseline semantics, with other
-kinds of observations, labels or steps, provides these 30 and inherits the whole algebra.
+kinds of observations, labels or steps, provides these 26 and inherits the whole algebra. Below,
+the counts are checked, and a concrete run is shown to be a run of a command.
 -/
 
 namespace Showcase.Model
 
 open Obs RGAlgebra
+
+/-! ### The counts, checked -/
+
+open Lean Meta in
+/-- The laws a class asks for of its own: its fields that are propositions. -/
+def lawCount (n : Name) : MetaM Nat := do
+  let env ← getEnv
+  let some info := getStructureInfo? env n | throwError "not a structure: {n}"
+  let parents := (getStructureParentInfo env n).map (·.projFn)
+  info.fieldNames.foldlM (init := 0) fun k f => do
+    let some proj := getProjFnForField? env n f | return k
+    if parents.contains proj then return k
+    let ty ← inferType (← mkConstWithLevelParams proj)
+    return if ← forallTelescopeReducing ty fun _ b => isProp b then k + 1 else k
+
+open Lean in
+/-- info: [20, 5, 27, 15, 7, 74] -/
+#guard_msgs in
+#eval show MetaM (List Nat) from do
+  let groups := [[``SeqAlgebra, ``RelyGuaranteeAlgebra], [``SeqTests, ``Tests],
+    [``Steps, ``SyncSteps, ``AtomicSteps, ``InfiniteSync], [``StateMaps], [``SubsetMaps]]
+  let ks ← groups.mapM fun g => g.foldlM (fun k n => return k + (← lawCount n)) 0
+  return ks ++ [ks.sum]
+
+open Lean in
+/-- info: [7, 10, 6, 3, 26] -/
+#guard_msgs in
+#eval show MetaM (List Nat) from do
+  let ks ← [``SeqObs, ``IndexedObs, ``StepObs, ``CompleteSteps].mapM lawCount
+  return ks ++ [ks.sum]
 
 /-! ### The pieces, as defined -/
 
@@ -99,6 +131,19 @@ noncomputable example : SyncSteps (Cmd (Flagged.fails (Runs S Agent))) S := infe
 noncomputable example : StateMaps (fun σ => Cmd (Flagged.fails (Runs σ Agent))) := inferInstance
 
 noncomputable example : SubsetMaps (fun σ => Cmd (Flagged.fails (Runs σ Agent))) := inferInstance
+
+/-! ### A concrete run -/
+
+/-- A run: from `0`, the program steps to `1`, then to `3`, and terminates. -/
+def twoSteps : Flagged (Runs ℕ Agent) := ⟨⟨0, .fin [(.prog, 1), (.prog, 3)]⟩, .done⟩
+
+open Steps in
+/-- It is a run of "a program step from `0` to `1`, then one from `1` to `3`": a run of the
+first step's, and one of the second's, concatenated where one ends and the next begins. -/
+example : twoSteps ∈ (π {(0, 1)} ⨾ π {(1, 3)} : Cmd (Flagged.fails (Runs ℕ Agent))).carrier :=
+  Cmd.mem_seq.mpr ⟨⟨StepObs.step 0 .prog 1, .done⟩, Cmd.mem_stepCmd.mpr (.inr ⟨0, 1, rfl, le_rfl⟩),
+    ⟨StepObs.step 1 .prog 3, .done⟩, Cmd.mem_stepCmd.mpr (.inr ⟨1, 3, rfl, le_rfl⟩),
+    by rw [Flagged.sq_done_pos rfl]; rfl⟩
 
 /-- The model is not degenerate: it separates total from partial correctness, since running
 forever does not terminate. -/

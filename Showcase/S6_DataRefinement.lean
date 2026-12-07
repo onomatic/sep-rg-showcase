@@ -63,14 +63,12 @@ instance : SetRel.IsTrans sndFix := ⟨fun _ _ _ (h₁ : _ = _) (h₂ : _ = _) =
 omit [StateMaps K] [∀ σ, InfiniteSync (K σ) σ] in
 @[rg_spec] theorem incL_le : (incL : Comp (K (ℕ × ℕ)) Unit) ≤
     Comp.spec fun _ => rgt fstFix sndFix {x | x.2.1 = x.1.1 + 1} := by
-  rg_vcgen with grind [incL, fstFix, sndFix]
-  case guar => rintro x (hx | (hx : x.2 = _)) <;> simp_all [sndFix]
+  rg_vcgen with rg_auto [fstFix, sndFix]
 
 omit [StateMaps K] [∀ σ, InfiniteSync (K σ) σ] in
 @[rg_spec] theorem incR_le : (incR : Comp (K (ℕ × ℕ)) Unit) ≤
     Comp.spec fun _ => rgt sndFix fstFix {x | x.2.2 = x.1.2 + 1} := by
-  rg_vcgen with grind [incR, fstFix, sndFix]
-  case guar => rintro x (hx | (hx : x.2 = _)) <;> simp_all [fstFix]
+  rg_vcgen with rg_auto [fstFix, sndFix]
 
 /-- Bumping both cells in parallel implements adding two to the count. -/
 example : ImplementsC (hiddenLens (ℕ × ℕ)) {p | p = (0, 0)} (Comp.par incL incR : Comp (K _) _)

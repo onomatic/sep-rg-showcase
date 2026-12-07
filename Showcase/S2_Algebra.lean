@@ -20,8 +20,8 @@ The algebra is built in layers, and each layer supports its own logic:
    are themselves commands.
 
 The order is the dual of the one in Hayes's papers, as in the Isabelle development, so that
-composition distributes over joins (as in the quantales of separation logic): `c ≤ d` means `c` refines `d`, `⊔` is nondeterministic choice, `⊤` is
-abort and `⊥` is magic (infeasible).
+composition distributes over joins (as in the quantales of separation logic): `c ≤ d` means `c`
+refines `d`, `⊔` is nondeterministic choice, `⊤` is abort and `⊥` is magic (infeasible).
 
 Each law below is an `example`, checked against the library.
 -/
@@ -29,6 +29,7 @@ Each law below is an `example`, checked against the library.
 namespace Showcase.Algebra
 
 open RGAlgebra SeqAlgebra SeqTests RelyGuaranteeAlgebra Steps SyncSteps
+open scoped SetRel
 
 /-! ## 1. A complete lattice of commands
 
@@ -187,6 +188,28 @@ each thread relies on what the other guarantees. -/
 example (r g₁ g₂ q₁ q₂ : Set (α × α)) :
     (rgt (r ∪ g₂) g₁ q₁ : C) ∥ rgt (r ∪ g₁) g₂ q₂ ≤ rgt r (g₁ ∪ g₂) (q₁ ∩ q₂) :=
   rgt_par_rgt_le r g₁ g₂ q₁ q₂
+
+/-! The sequential rules are laws too, and they are what `rg_vcgen` composes (S4, S5): one
+specification after another relates by the composition of their relations, a test in front
+restricts where it starts, a weaker postcondition, a stronger rely or a weaker guarantee is met
+by what meets the original, and a specification relates only states that rely and guarantee
+steps connect (trading). -/
+
+example (r g a b : Set (α × α)) : (rgt r g a : C) ⨾ rgt r g b ≤ rgt r g (a ○ b) :=
+  rgt_seq r g a b
+
+example (p : Set α) (r g q : Set (α × α)) :
+    (τ p : C) ⨾ rgt r g q ≤ rgt r g {x | x ∈ q ∧ x.1 ∈ p} :=
+  test_seq_rgt p r g q
+
+example {r g a b : Set (α × α)} (h : a ⊆ b) : (rgt r g a : C) ≤ rgt r g b := rgt_mono h
+
+example {r r' g g' q : Set (α × α)} (hr : r' ⊆ r) (hg : g ⊆ g') :
+    (rgt r g q : C) ≤ rgt r' g' q :=
+  rgt_mono_rg hr hg
+
+example (r g q : Set (α × α)) : (rgt r g q : C) = rgt r g (relRTC (r ∪ g) ∩ q) :=
+  rgt_trading r g q
 
 /-- Closing under a rely distributes over sequential composition. -/
 example (r : Set (α × α)) (c d : C) :

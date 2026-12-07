@@ -6,9 +6,9 @@ import Showcase.S4_Programs
 # 5. `rg_vcgen` against Lean's own `vcgen`
 
 Lean ships a verification-condition generator for monadic programs: `vcgen` (the successor of
-`mvcgen`, experimental in this toolchain, over the program logic `Std.WP`). Given a Hoare triple `⦃P⦄ prog ⦃Q⦄` for a program in
-a monad with a weakest-precondition interpretation (`StateM`, `ExceptT`, `ReaderT`, `OptionT`,
-…), it computes the weakest precondition backwards through the program, using invariants for
+`mvcgen`, experimental in this toolchain, over the program logic `Std.WP`). Given a Hoare
+triple `⦃P⦄ prog ⦃Q⦄` for a program in a monad with a weakest-precondition interpretation
+(`StateM`, `ExceptT`, `ReaderT`, `OptionT`, …), it computes the weakest precondition backwards through the program, using invariants for
 loops and registered specifications (`@[spec]`) for calls, and leaves the conditions to `grind`.
 
 `rg_vcgen` does the same job for programs in `Comp`, and this file makes the case that it does
@@ -230,18 +230,7 @@ omit [InfiniteSync C W] in
 @[rg_spec]
 theorem bump_le (j : Bool) :
     (bump j : Comp C Unit) ≤ Comp.spec fun _ => rgt (R j) (G j) {x | x.2 j = x.1 j + 1} := by
-  rg_vcgen
-  case guar =>
-    rintro ⟨a, b⟩ (h | h) <;> rw [mem_G]
-    · obtain rfl : a = b := h
-      simp
-    · obtain rfl : b = Function.update a j (a j + 1) := h
-      cases j <;> simp
-  case vc =>
-    rintro s a y ⟨-, y₂, ⟨y₁, h₁, h⟩, h₂⟩
-    obtain rfl : Function.update y₁ j (y₁ j + 1) = y₂ := (Prod.mk.inj h).2
-    simp only [mem_R] at h₁ h₂
-    rw [h₂.2, Function.update_self, h₁.2]
+  rg_vcgen with rg_auto [mem_G, mem_R]
 
 /-- In parallel, both counters go up by one: `rg_vcgen` applies the rely-guarantee rule, using
 each thread's specification. -/
