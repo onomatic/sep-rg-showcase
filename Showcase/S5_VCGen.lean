@@ -50,10 +50,9 @@ state type. And `rg_vcgen` is a research prototype.
 
 The two are compatible: programs under a rely can be given to `vcgen` itself
 (`RGAlgebra.StdWP`, a prototype), the rely and guarantee fixed by the program's type and the
-primitives' triples being `rg_vcgen`'s rules; the main development's
-`RGAlgebraTest/StdWP.lean` proves versions of this file's examples that way, with `vcgen` and
-`grind`, parallel threads included. The rely-guarantee reasoning stays in the
-algebra; `vcgen` only sequences it.
+primitives' triples being `rg_vcgen`'s rules; `RGAlgebraTest/StdWP.lean`, in `rg-algebra`,
+proves versions of this file's examples that way, with `vcgen` and `grind`, parallel threads
+included. The rely-guarantee reasoning stays in the algebra; `vcgen` only sequences it.
 -/
 
 universe u

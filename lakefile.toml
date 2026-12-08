@@ -1,7 +1,6 @@
 name = "showcase"
 version = "0.1.0"
 defaultTargets = ["Showcase"]
-packagesDir = "../sep_alg_formalisation/.lake/packages"
 
 [leanOptions]
 pp.unicode.fun = true
@@ -9,8 +8,9 @@ relaxedAutoImplicit = false
 maxSynthPendingDepth = 3
 
 [[require]]
-name = "sep_alg"
-path = "../sep_alg_formalisation"
+name = "sep_rg"
+git = "https://github.com/onomatic/sep-rg"
+rev = "main"
 
 [[lean_lib]]
 name = "Showcase"

@@ -41,8 +41,8 @@ Start from something much simpler, and lift.
    That is, pull each thread back along the relabelling from runs of the pair to runs of that
    thread (`fst*`, `snd*`), conjoin, and push forward along the relabelling that merges the two
    (`∃_merge`, the image). Relabelling is what `IndexedObs` provides. Separating conjunction is
-   the same construction over a span of states rather than of labels (in the main development;
-   not shown here).
+   the same construction over a span of states rather than of labels (`SepObs` in `sep-rg`; not
+   shown here).
 5. **Steps** come from observations that are a unit or a step followed by an observation
    (`StepObs`), and infinite runs from their finite prefixes (`CompleteSteps`).
 6. **Maps between state types** are pulling back and pushing forward along maps of observations,

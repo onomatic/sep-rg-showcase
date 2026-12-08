@@ -10,7 +10,7 @@ import Showcase.S8_ZeroPage
 /-!
 # What the examples rest on
 
-Every declaration of the showcase, and everything of the main development it uses, rests on no
+Every declaration of the showcase, and everything of the libraries it uses, rests on no
 axioms beyond Lean's own three: `propext`, `Classical.choice` and `Quot.sound`. No `sorry`
 (which would show as `sorryAx`) and no `native_decide` (`Lean.ofReduceBool`).
 -/

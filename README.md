@@ -1,7 +1,11 @@
-# sep_alg showcase
+# sep-rg showcase
 
-Small, self-contained examples of where the `sep_alg` formalisation stands. Each file opens with
-a short explanation and builds against the main development, so every example is checked.
+Small, self-contained examples of where three Lean 4 libraries stand:
+[`sep-alg`](https://github.com/onomatic/sep-alg) (separation logic for any state type),
+[`rg-algebra`](https://github.com/onomatic/rg-algebra) (a rely-guarantee algebra for concurrent
+programs) and [`sep-rg`](https://github.com/onomatic/sep-rg) (separation logic on those
+programs). Each file opens with a short explanation and builds against the libraries, so every
+example is checked.
 
 | File | Shows |
 | --- | --- |
@@ -17,21 +21,17 @@ a short explanation and builds against the main development, so every example is
 
 ## Building
 
-The project depends on a checkout of the main development next to it, and shares its build and
-its Mathlib:
-
-```
-work/
-  sep_alg_formalisation/   -- built with `lake build`
-  sep_alg_showcase/        -- this repository
-```
+Lean `v4.36.0-rc2` and Mathlib `v4.36.0-rc2`, through `sep-rg`, which brings the other two:
 
 ```sh
-cd sep_alg_showcase
+lake exe cache get
 lake build
 ```
 
-## Where things live in the main development
+## Where things live in the libraries
+
+Paths under `SepAlg/` are in `sep-alg`; under `RGAlgebra/`, `Obs/` and `RGAlgebraTest/` in
+`rg-algebra`; under `SepRG/` in `sep-rg`.
 
 - Separation logic: `SepAlg/Logic.lean`, `SepAlg/Tactic.lean`; for programs, `SepRG/`, proved
   by `rg_vcgen`.
