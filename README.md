@@ -13,6 +13,7 @@ a short explanation and builds against the main development, so every example is
 | `Showcase/S6_DataRefinement.lean` | Data refinement: what clients observe of a concrete block is what they observe of the abstract one (`Implements`). A functional coupling by `dr_vcgen`, with threads inside the block; thread-by-thread refinement of a parallel program; a relational coupling at the level of the block. |
 | `Showcase/S7_OutsideWorld.lean` | Talking to the outside world: programs written against a free monad of their interactions, run in `IO` and proved in `Comp`, a shallow embedding of `IO`'s semantics, under a rely for the rest of the world. A console program, and files shared with other processes, two threads run on files. |
 | `Showcase/S8_ZeroPage.lean` | Everything together: the 6502 loop clearing the zero page, beside a device thread, specified in separation logic and proved by `rg_vcgen`, the parallel composition included; left to the user are the loop's invariant, two values and arithmetic. |
+| `Showcase/Axioms.lean` | What it all rests on: every declaration here uses only Lean's own axioms, `propext`, `Classical.choice` and `Quot.sound`, checked when the file builds. |
 
 ## Building
 
