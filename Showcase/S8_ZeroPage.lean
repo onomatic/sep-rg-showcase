@@ -24,14 +24,20 @@ store the accumulator at the index, step the index, and go round until it wraps 
 * **The environment** is a device. It may change its own register and nothing of the
   processor's, so the processor relies on its part of the machine staying put (S2); the frames
   are what the device leaves alone.
-* **The loop** is proved by `rg_vcgen` with an invariant indexed by the rounds left, a bound
-  in the state, since its progress is in the index register.
-* **The device is a thread too**, bumping its register, and the two run in parallel: each owns
-  its part of the machine and moves only within it, so each relies on nothing the other's
-  footprint does not give it, and the rely-guarantee conditions close from the separation of
-  their preconditions, with no independence stated.
+* **The loop** has no counter of its own: its progress is the index register. So it is proved by
+  `rg_vcgen` with an invariant indexed by `k`, the rounds left, with `0 < k ≤ 256`.
+* **The device is a thread too**, bumping its register, and the two run in parallel. Each relies
+  only on its own cells staying put, and the other's moves keep them, because the preconditions
+  separate the two footprints. No independence of the lenses is stated.
 
-What is left to the user is arithmetic: the bytes cleared so far, and the bounds.
+Left to the user: the loop's invariant, two values (where the bound starts, `256`, and the next
+one, `k - 1`), and arithmetic on the bytes cleared.
+
+Reading the statements: `x ↦ₐ v` says the register or memory `x` holds `v`, `*` is separating
+conjunction and `⌜φ⌝` a pure fact (S1); `embed` takes an assertion to the states it describes
+(S1). `lensFixed l` is the rely that the environment leaves `l` alone, `lensMoves l anyMove` the
+steps changing only `l`, and the member at a frame `R` relies on the environment also keeping
+`R` (`frameRely`, S4).
 -/
 
 namespace Showcase.ZeroPage
@@ -114,12 +120,14 @@ theorem clearZp_sl (z : ℕ → ℕ) :
       (embed ((aL ↦ₐ 0) * (xL ↦ₐ 0) * (zpL ↦ₐ z) * R)) (clearZp : Comp C Unit)
       fun _ => embed ((aL ↦ₐ 0) * (xL ↦ₐ 0) * (zpL ↦ₐ cleared 256 z) * R) := by
   unfold clearZp
+  -- The loop's annotation: the invariant with `k` rounds left, and what holds at `break`.
   rg_vcgen [⟨fun k _ => ⌜0 < k ∧ k ≤ 256⌝ * (aL ↦ₐ 0) * (xL ↦ₐ (256 - k)) *
       (zpL ↦ₐ cleared (256 - k) z),
     fun _ => (aL ↦ₐ 0) * (xL ↦ₐ 0) * (zpL ↦ₐ cleared 256 z)⟩]
-  -- What is left is arithmetic: the bounds, and the bytes cleared.
+  -- Two values: the bound the loop starts at, and the next one after a round.
   case hle.refine_1 => exact 256
   case isFalse.refine_1 => exact k - 1
+  -- Then arithmetic: the bounds, and the bytes cleared.
   all_goals first
     | omega
     | rfl

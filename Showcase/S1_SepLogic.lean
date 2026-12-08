@@ -12,11 +12,19 @@ the state into parts, and to own part of it (heaps with disjoint domains, fracti
 permissions, cameras in Iris). Here none is designed. For **any** state type `σ`:
 
 * the resources come from the state itself: a resource is the current state together with a
-  footprint, a set of updates closed under commutation (`SepAlg.closedResource σ`);
+  footprint, a set of updates equal to its double commutant (the updates commuting with
+  everything that commutes with it) (`SepAlg.closedResource σ`);
 * two resources separate exactly when their updates commute, so separation *falls out* of
   commutation of updates rather than being encoded in the representation;
 * assertions over any such resources form a quantale (`SepAlg.Assertion`), so the frame rule,
   sequencing and every connective's laws are proved once, for all state types.
+
+The connectives are the usual ones: `P * Q`, separating conjunction; `P -∗ Q`, the magic wand;
+`⌜φ⌝`, a pure fact. A triple `Triple P c Q` is about a function `c` on states, stated on
+resources; `embed P` is the set of states that resources satisfying `P` describe, through which
+a triple reads back on states (`Triple.sound`). The separation logic itself needs nothing from
+the user: what the user supplies is a description of the resources of interest, a lens for
+each part, and that description's soundness, the lens laws and which parts are independent.
 
 A footprint can be given by a lens, and any lawful lens will do. So reasoning can be as
 fine-grained as the updates allow, without changing how the state is represented: below, the
@@ -46,7 +54,10 @@ namespace Showcase.SepLogic
 open SepAlg SepAlg.LensRes Optics PointedResource
 open SepRG (sliceLens isCompl_slice pt_split_slice)
 
-/-! ### Entailments over any resource algebra -/
+/-! ### Entailments over any resource algebra
+
+These hold for assertions over any partial commutative monoid of resources; below, the
+resources are `closedResource σ`. `sep_cancel` is the cancelling half of `sep_solve` alone. -/
 
 section Generic
 
@@ -94,8 +105,9 @@ def yL : LawfulLens St ℕ where
 /-- `x := 1; y := 2`. -/
 def prog : St → St := setTo yL 2 ∘ setTo xL 1
 
-/-- Each local triple is applied in the larger context; the side entailments are closed by
-`sep_solve`. -/
+/-- Each local triple is applied in the larger context: `Triple.apply` weakens a triple's
+pre- and postcondition by entailments (here the postcondition `R` of the first step, the second
+step's precondition), and the side entailments are closed by `sep_solve`. -/
 theorem prog_spec : Triple ((xL ↦ₐ 0) * (yL ↦ₐ 0)) prog ((xL ↦ₐ 1) * (yL ↦ₐ 2)) :=
   ((triple_set xL 0 1).apply (R := (xL ↦ₐ 1) * (yL ↦ₐ 0)) (by sep_solve)).seq
     ((triple_set yL 0 2).apply (by sep_solve))
@@ -103,8 +115,8 @@ theorem prog_spec : Triple ((xL ↦ₐ 0) * (yL ↦ₐ 0)) prog ((xL ↦ₐ 1) *
 /-! ### Bitwise separation on a single natural number
 
 The state is one `ℕ`. Each bit is a lens; distinct bits are independent because flipping one
-commutes with flipping another. That is all the user supplies: no resource algebra for integers,
-no representation of partial ownership. -/
+commutes with flipping another. That is the whole description of the resources, a lens per bit
+and its soundness: no resource algebra for integers, no representation of partial ownership. -/
 
 /-- Set bit `i` of `n` to `b`: flip it if it differs. -/
 def setBit (i n : ℕ) (b : Bool) : ℕ := if n.testBit i = b then n else n ^^^ 2 ^ i
@@ -147,7 +159,7 @@ theorem setBits_spec :
 example : ∃ r, ((bitL 0 ↦ₐ false) * (bitL 3 ↦ₐ false)) r :=
   ⟨_, pt_sep_satisfiable (bitL_independent (by decide)) false false⟩
 
-/-- And the triple is about actual runs of the program on numbers. -/
+/-- And the triple is about the function on actual numbers. -/
 example {n : ℕ} (hn : n ∈ embed ((bitL 0 ↦ₐ false) * (bitL 3 ↦ₐ false))) :
     setBits n ∈ embed ((bitL 0 ↦ₐ true) * (bitL 3 ↦ₐ true)) :=
   setBits_spec.sound hn
@@ -168,7 +180,8 @@ each. -/
 
 abbrev Tag := ℕ ⊕ Bool
 
-/-- The number, if it is one. -/
+/-- The number, if it is one. A prism's `matchS` returns the focus if the value is in its shape,
+and gives the value back otherwise. -/
 def numP : Prism Tag ℕ where
   matchS
     | .inl n => .inl n
@@ -225,8 +238,9 @@ theorem update_resolves {s : Tag} (hs : s ∈ embed ((asNum ↦ₐ 0) * (asBool 
 /-! ### Fractional permissions, per address
 
 A resource may own fewer updates than a location's: owning only "set it to `v`" says that the
-location is `v` and lets nothing else change it, and two such resources separate. But they
-duplicate, so they cannot be counted back into the permission to write. Counting is encoded
+location is `v` and lets nothing else change it, and two such resources separate. But such a
+resource can be duplicated (`P = P * P`), so there is no telling when all of them have been
+collected back into the permission to write. Counting is encoded
 by extending the state, for every location at once, here for a heap `Heap = ℕ → Bool`.
 
 The extended state holds copies of the heap, one for each share: `Shared = ℕ → Heap`, and a
@@ -235,8 +249,8 @@ owning share `S` of address `x` is owning `x` in the copies in `S`: the lens `sh
 column of `x` across the copies (`column x`) restricted to `S` (`sliceLens`). So ownership is per
 address: different addresses' shares separate whatever the shares (`shares_independent`), and
 one address's shares split and join as slices do, the whole being every copy
-(`full_split`). A share splits again, as a function-valued lens of its own: there is no least
-share.
+(`full_split`). A share splits again, as a function-valued lens of its own (the last example):
+there is no least share.
 
 Writing `x` writes it in every copy (`writeAll`), keeping an extension one (`extH_update`). It
 needs the full permission (`write_triple`); a share short of the whole cannot do it
@@ -300,8 +314,10 @@ theorem extH_update (h : Heap) (x : ℕ) (w : Bool) :
 theorem write_triple (x : ℕ) (v w : Bool) : Triple (full x v) (writeAll x w) (full x w) :=
   triple_set (column x) _ _
 
-/-- A share short of the whole cannot write: writing the rest of the copies commutes with
-everything the share may do, but not with writing every copy. -/
+/-- A share short of the whole cannot write: writing every copy is not in its footprint
+(`basis`, the updates the share may make). Writing the rest of the copies commutes with
+everything the share may do, but not with writing every copy; the heap `h` only gives a state
+to see it at. -/
 theorem share_cannot_write {x j : ℕ} {S : Set ℕ} (hj : j ∉ S) (w : Bool) (h : Heap) :
     writeAll x w ∉ (basis (share x S)).carrier := by
   intro hw

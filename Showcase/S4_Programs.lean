@@ -8,15 +8,19 @@ import Showcase.S1_SepLogic
 Programs are ordinary monadic Lean code, and get their meaning in the algebra automatically,
 because their monad reduces to commands. They need not be written with the algebra in mind.
 
-1. **The `Comp` monad.** A program returning `β` is a pair of commands sorted by outcome: the runs
-   returning each `b`, and the runs that never return (`RGAlgebra.Comp C β`). It is a lawful
-   monad: programs read and write variables, branch, loop and fork threads as usual, and reduce
-   mechanically to terms of the algebra: reads to tests, writes to steps, `bind` to `⨾`, loops
-   to `iter`.
+1. **The `Comp` monad.** A program returning `β` (`RGAlgebra.Comp C β`) is a command of the
+   algebra for each value `b` it may return, its runs returning `b` (`.ret b`), and one for its runs
+   that never return (`.div`). It is a lawful monad: programs read and write variables, branch, loop
+   and fork threads as usual, and reduce mechanically to terms of the algebra: reads to tests,
+   writes to steps, `bind` to `⨾`, loops to `iter`.
 2. **Code in other monads.** Code written in `Option` is carried into `Comp` by a monad morphism
    (`RGAlgebra.RGInterp`): failure becomes abort. Code written for the state monad, using Lean's
    own `get` and `modify`, runs in `StateM` and is verified in `Comp`, where each state operation
-   is one atomic step.
+   is one atomic step. Code in `OptionT` over such a monad keeps its short-circuiting.
+3. **Specifications.** Programs are specified in separation logic (S1) and proved by `rg_vcgen`:
+   variables, control flow, loops, and threads in parallel, owning lenses or the cases of a sum
+   through prisms.
+
 Talking to the outside world, reading input and writing files, is the subject of its own file
 (S7), on the same footing: programs written against their interactions, given a meaning in
 `Comp`.
@@ -86,12 +90,27 @@ example (x y : LawfulLens σ ℕ) (n : ℕ) : (moveInto x y : Comp C ℕ).ret n 
 
 /-! ### Specifications in separation logic
 
-The specification needs the two variables to be separate, and says so in separation logic:
-`x ↦ a ∗ y ↦ b`. Nothing about the lenses is assumed. It is not a new kind of specification:
-it is a family of ordinary triples, one for each frame `R`, from `x ↦ a ∗ y ↦ b ∗ R` to the
-postcondition beside the same `R`. `rg_vcgen` proves it, the separating conjunction keeping track
-of what each write leaves alone. Under interference, the member at `R` relies on the environment
-keeping `R` (`frameRely`, in `bump_sl` below). -/
+**Reading the statements.** `Comp.RGTriple r g P m Q` is a rely-guarantee triple: run from a
+state in `P`, while the environment's steps stay within the rely `r`, the program's steps stay
+within the guarantee `g`, and on returning `v` it ends in a state of `Q v`. Here the rely is
+`Set.diagonal σ`, the environment changes nothing, and the guarantee `Set.univ`, the program may
+change anything. The pre- and postconditions are sets of states: `embed` of separation-logic
+assertions (S1), where `x ↦ₐ a` says that the variable `x` holds `a`, `*` is the separating
+conjunction, and `⌜φ⌝` a pure fact.
+
+The other form, from §2 below on and in S5, is relational: `m ≤ Comp.spec fun v => rgt r g q` says
+that every run of `m` returning `v` meets `rgt r g q` (S2): it relies on `r`, guarantees `g`, and
+relates its start and end states by `q`. In a relation `{x | …}`, `x.1` is the state at the start
+and `x.2` at the end. `atspec q` is `rgt (Set.diagonal σ) Set.univ q`, with no interference. A
+triple is such a specification with its precondition a test in front, so the two forms are the
+same algebra.
+
+The specification of `moveInto` needs the two variables to be separate, and says so in separation
+logic: `(x ↦ₐ a) * (y ↦ₐ b)`. Nothing about the lenses is assumed. It is not a new kind of
+specification: it is a family of ordinary triples, one for each frame `R`, from
+`(x ↦ₐ a) * (y ↦ₐ b) * R` to the postcondition beside the same `R`. `rg_vcgen` proves it, the
+separating conjunction keeping track of what each write leaves alone. Under interference, the
+member at `R` relies on the environment keeping `R` (`frameRely`, in `bump_sl` below). -/
 
 theorem moveInto_sl (x y : LawfulLens σ ℕ) (a b : ℕ) :
     ∀ R, Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b) * R))
@@ -100,14 +119,14 @@ theorem moveInto_sl (x y : LawfulLens σ ℕ) (a b : ℕ) :
   rg_vcgen
 
 /-- The precondition can hold: when updates of `x` and `y` commute, some state satisfies it.
-(When they do not, `x ↦ a ∗ y ↦ b` describes no state at all.) -/
+(When they do not, `(x ↦ₐ a) * (y ↦ₐ b)` describes no state at all.) -/
 example (x y : LawfulLens σ ℕ) (h : Independent x y) (a b : ℕ) (s₀ : σ) :
     ∃ s, s ∈ (embed ((x ↦ₐ a) * (y ↦ₐ b)) : Set σ) :=
   ⟨_, _, pt_sep_satisfiable h a b, s₀, rfl⟩
 
 /-- The specification is a family of ordinary triples, one for each frame. At the empty frame:
 from the states where `x` holds `a` and `y` holds `b`, separately, `moveInto` ends where `x` is
-`0` and `y` is `a + b`. -/
+`0` and `y` is `b + a`. -/
 example (x y : LawfulLens σ ℕ) (a b : ℕ) :
     Comp.RGTriple (Set.diagonal σ) Set.univ (embed ((x ↦ₐ a) * (y ↦ₐ b)))
       (moveInto x y : Comp C ℕ)
@@ -170,7 +189,10 @@ example (x y : LawfulLens σ ℕ) (a b k : ℕ) :
 /-! ### Threads -/
 
 /-- A thread bumping a variable it owns: it relies on the variable staying, and only increases
-it. -/
+it. The rely `lensFixed x`: the environment leaves `x` alone. The guarantee
+`lensMoves x (· ≤ ·)`: the thread's steps change only `x`, and only upwards. The member at a frame
+`R` relies on the environment also keeping `R` (`frameRely`). `@[rg_spec]` registers this as the
+specification `rg_vcgen` uses wherever the thread runs. -/
 @[rg_spec]
 theorem bump_sl (x : LawfulLens σ ℕ) (n : ℕ) :
     ∀ R, Comp.RGTriple (frameRely (lensFixed x) R) (lensMoves x (· ≤ ·)) (embed ((x ↦ₐ n) * R))
@@ -195,7 +217,10 @@ The tagged value of S1, a number or a boolean, with a points-to through a prism 
 Two threads each set one case, in parallel. Each relies on the environment keeping its own
 case's focus (`setterFixed`), and the other's write does: it is within the other case's
 footprint, which the precondition separates from this one's. `rg_vcgen` proves it as it does for
-variables, with no fact about the prisms: the same rules, for a points-to through any setter. -/
+variables, with no fact about the prisms: the same rules, for a points-to through any setter.
+`load` and `store` are for lenses; a write through a prism is written as the step it is,
+`Comp.pstep (setterWrite o f)`: one program step applying `f` to the focus, the environment
+acting around it. -/
 
 section Prisms
 
@@ -292,7 +317,8 @@ section StateOps
 
 variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set ℕ)] [SyncSteps C ℕ]
 
-/-- The state operations in `Comp`: atomic steps on the shared state. -/
+/-- The state operations in `Comp`: atomic steps on the shared state. The lemmas marked
+`@[rg_unfold]` below tell `rg_vcgen` what the operations are in `Comp`. -/
 noncomputable instance : MonadStateOf ℕ (Comp C) where
   get := Comp.read id
   set n := Comp.atomic fun _ => ((), n)
@@ -328,8 +354,8 @@ def decOrFail {m : Type → Type u} [Monad m] [MonadStateOf ℕ m] : OptionT m �
   pure (n - 1)
 
 /-- It runs, in `OptionT` over `StateM`: from `0` it fails, from `3` it returns `2`. -/
-example : ((decOrFail : OptionT (StateM ℕ) ℕ).run.run' 0, (decOrFail : OptionT (StateM ℕ) ℕ).run.run' 3) =
-    (none, some 2) := rfl
+example : ((decOrFail : OptionT (StateM ℕ) ℕ).run.run' 0,
+    (decOrFail : OptionT (StateM ℕ) ℕ).run.run' 3) = (none, some 2) := rfl
 
 omit [Tests C (Set ℕ)] [SyncSteps C ℕ] in
 /-- A lifted program succeeds with its result. -/

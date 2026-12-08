@@ -24,15 +24,18 @@ program that runs is the program that is proved.
 | `readLine` | the next line of standard input, without its newline; `""` at its end | one atomic step: take the first line of the input stream; `""` if there is none |
 | `writeLine s` | print `s` on standard output | one atomic step: append `s` to the output trace |
 
-What is trusted is this table: that each operation's two meanings agree. It is checked by eye,
-one operation at a time; `IO` itself has no semantics to prove it against.
+This is a shallow embedding of the `IO` monad's semantics, not a model of executable code. What
+is proved is about the program's meaning in `Comp`, on a model of the world; its meaning in `IO`
+is how the same term runs. Nothing is claimed of the compiled code or of the files on disk: the
+table is the abstraction, each operation's step in `Comp` standing for what it does in `IO`, as
+running two programs in two `IO` tasks stands for their parallel composition.
 
 The world is not passive. Rely-guarantee says what the rest of it may do while the program runs:
 here, more input may arrive, and nobody else writes to the program's output. That is the rely,
 and the specification holds whatever the world does within it.
 
-Two examples: a console program, asking a name and answering, proved under a rely saying that
-more input may arrive and nobody else writes its output; and files shared with other processes,
+Two examples: a console program, asking a name and answering, proved under that rely; and files
+shared with other processes,
 where writing a file and reading it back returns what was written, under the rely that nobody
 else writes the file. Two threads, each with its own file, are proved one at a time and run on
 real files in two `IO` tasks.
@@ -159,6 +162,9 @@ noncomputable instance : RGInterp (Freer Console) C where
   interp_pure _ := rfl
   interp_bind := Freer.foldM_bind _
 
+/-! The lemmas marked `@[rg_unfold]` tell `rg_vcgen` what each interaction is in `Comp`: the
+interpretation of the operation, and then its step. -/
+
 @[rg_unfold] theorem interp_readLine :
     RGInterp.interp (C := C) readLine = Console.inComp .readLine :=
   bind_pure (Console.inComp (C := C) .readLine)
@@ -191,7 +197,8 @@ def answer (name : String) : String :=
 
 /-- And what is proved of it, whatever the world does within its rely: the program writes
 exactly the question and then the answer to the name it returns, and that name is the first line
-of input, if there was one when it started. -/
+of input, if there was one when it started. The guarantee `Set.univ` promises nothing to
+others. -/
 example : RGInterp.interp (C := C) greet ≤
     Comp.spec fun name => rgt world Set.univ
       {x | x.2.output = x.1.output ++ ["What is your name?", answer name] ∧
@@ -246,6 +253,8 @@ def sideBySide {α β : Type} (x : IO α) (y : IO β) : IO (α × β) := do
   let a ← IO.ofExcept (← IO.wait t)
   pure (a, b)
 
+-- It runs, writing under `.lake/demo/`. The proof below is about the model of the disk, with
+-- paths `"a.txt"` and `"b.txt"`: nothing is claimed of these files.
 /-- info: (apples, pears) -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -302,7 +311,10 @@ theorem roundTrip_le (path contents : String) :
 variable [InfiniteSync C Disk]
 
 /-- Two threads side by side, on different files: each one's guarantee gives the other its rely,
-so both round trips hold, relying only on nobody else writing either file. -/
+so both round trips hold, relying only on nobody else writing either file. Proved by the
+rely-guarantee rule directly (`Comp.par_le_spec_rgt`), from the two threads' specifications:
+the first two goals are each thread's guarantee within the other's rely, the last that the
+postconditions together give the one asked for. -/
 theorem roundTrips_le :
     Comp.par (RGInterp.interp (C := C) (roundTrip "a.txt" "apples"))
         (RGInterp.interp (C := C) (roundTrip "b.txt" "pears")) ≤

@@ -7,17 +7,18 @@ Rely-guarantee reasoning, recast as an algebra of commands, following Hayes and 
 (generalised rely-guarantee concurrency; the synchronous program algebra), whose Isabelle
 development this follows closely. Programs **and** specifications are elements of one lattice
 of commands `C`, and "`c` meets `d`" is just `c ≤ d`. Proof rules become algebraic laws, and
-laws proved from the axioms hold in every model (section 3 gives one).
+laws proved from the axioms hold in every model (S3 gives one).
 
 The algebra is built in layers, and each layer supports its own logic:
 
 1. a **complete lattice** of commands: arbitrary (not only finite) nondeterministic choice;
-2. with **sequential composition and tests** (`SeqAlgebra`, `SeqTests`): Hoare logic, with
-   triples `{p} c {q}` defined as `τ p ⨾ c ≤ c ⨾ τ q`, as in Kleene algebra with tests;
+2. with **sequential composition and tests** (`SeqAlgebra`, `SeqTests`): `c ⨾ d` runs `c` then
+   `d`, and the test `τ p` goes on where `p` holds; Hoare logic, with triples `{p} c {q}` defined
+   as `τ p ⨾ c ≤ c ⨾ τ q`, as in Kleene algebra with tests;
 3. with **parallel composition and weak conjunction** (`RelyGuaranteeAlgebra`), related by
    exchange laws;
-4. with **program and environment steps** (`SyncSteps`): rely-guarantee specifications, which
-   are themselves commands.
+4. with **program and environment steps** (`π r` and `ε r`; `Steps` supplies `π` alone, and
+   `SyncSteps` adds `ε`): rely-guarantee specifications, which are themselves commands.
 
 The order is the dual of the one in Hayes's papers, as in the Isabelle development, so that
 composition distributes over joins (as in the quantales of separation logic): `c ≤ d` means `c`
@@ -33,9 +34,9 @@ open scoped SetRel
 
 /-! ## 1. A complete lattice of commands
 
-Commands form a completely distributive lattice: `⨆ i, c i` is nondeterministic choice among
-*any* family, finite or not, and `⨅` exists too. `⊤` (abort) is refined by everything; `⊥`
-(magic, no behaviours) refines everything. -/
+Commands form a complete lattice, and a completely distributive one: `⨆ i, c i` is nondeterministic
+choice among *any* family, finite or not, and `⨅` exists too. `⊤` (abort) is refined by everything;
+`⊥` (magic, no behaviours) refines everything. -/
 
 section Lattice
 
@@ -58,6 +59,7 @@ example : nil ⨾ c = c := nil_seq c
 many iterations. `fiter c`, the least, is the finite iterations. -/
 
 example : iter c = nil ⊔ c ⨾ iter c := iter_unfold c
+/-- Isolation: the finite iterations, or the infinite ones (`infiter`). -/
 example : iter c = fiter c ⊔ infiter c := iter_isolation c
 
 end Lattice
@@ -90,6 +92,8 @@ theorem if_rule (h₁ : HTriple (p ⊓ b) c q) (h₂ : HTriple (p ⊓ bᶜ) d q)
   ((HTriple.test p b).seq h₁).sup ((HTriple.test p bᶜ).seq h₂)
 
 omit [Steps C α] in
+/-- `while b do c` is `fiter (τ b ⨾ c) ⨾ τ bᶜ`: finitely many rounds of the body where `b`
+holds, then `b` fails. -/
 theorem while_rule (h : HTriple (p ⊓ b) c p) :
     HTriple p (fiter (τ b ⨾ c) ⨾ τ bᶜ) (p ⊓ bᶜ) :=
   ((HTriple.test p b).seq h).fiter.seq (HTriple.test p bᶜ)
@@ -119,7 +123,7 @@ end Examples
 `c ∥ d` is a commutative monoid with unit `skip`, abort-strict. `c ⋒ d` does what both do,
 step by step, like `⊓`, except that an abort on either side survives: weak conjunction. It is a
 commutative idempotent monoid with unit `chaos` (anything but abort), and it is how
-specifications combine. The operators interact only through three exchange laws. -/
+specifications combine. The operators are related by three exchange laws. -/
 
 section Concurrency
 
@@ -155,6 +159,8 @@ variable {α : Type} {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set α)] [Sy
 example : (skip : C) = iter (ε Set.univ) := skip_eq
 example : (chaos : C) = iter (atom Set.univ Set.univ) := chaos_eq_iter
 
+/-- In parallel, a joint step is one thread's program step that the other's rely admits, or an
+environment step both admit. -/
 example (g₁ r₁ g₂ r₂ : Set (α × α)) :
     (atom g₁ r₁ : C) ∥ atom g₂ r₂ = atom ((g₁ ∩ r₂) ∪ (g₂ ∩ r₁)) (r₁ ∩ r₂) :=
   atom_par_atom g₁ r₁ g₂ r₂
@@ -162,14 +168,17 @@ example (g₁ r₁ g₂ r₂ : Set (α × α)) :
 /-- Two threads never take a program step at once. -/
 example (r s : Set (α × α)) : (π r : C) ∥ π s = ⊥ := par_step_step r s
 
+/-- In weak conjunction, both sides take the same step. -/
 example (g₁ r₁ g₂ r₂ : Set (α × α)) :
     (atom g₁ r₁ : C) ⋒ atom g₂ r₂ = atom (g₁ ∩ g₂) (r₁ ∩ r₂) :=
   atom_conj_atom g₁ r₁ g₂ r₂
 
 /-! `rgSpec r g`: the program's steps are in `g` while the environment's are in `r`; once the
-environment breaks `r`, anything may happen. The guarantee and the rely are its two halves, and
-with a postcondition (`tspec q`: terminate, related to the start by `q`) they make the
-rely-guarantee quintuple, as one command `rgt r g q`. -/
+environment breaks `r`, anything may happen. Its two halves are the guarantee `guar g` and the
+rely `rely r`; with a postcondition (`tspec q`: terminate, the end related to the start by `q`)
+they make the rely-guarantee specification `rgt r g q`: rely `r`, guarantee `g`, postcondition
+`q`, as one command. It has no precondition: a precondition is a test in front,
+`τ p ⨾ c ≤ rgt r g q`. -/
 
 example (r g : Set (α × α)) : (rgSpec r g : C) = nil ⊔ atom g r ⨾ rgSpec r g ⊔ ε rᶜ ⨾ ⊤ :=
   rgSpec_unfold r g
@@ -190,10 +199,10 @@ example (r g₁ g₂ q₁ q₂ : Set (α × α)) :
   rgt_par_rgt_le r g₁ g₂ q₁ q₂
 
 /-! The sequential rules are laws too, and they are what `rg_vcgen` composes (S4, S5): one
-specification after another relates by the composition of their relations, a test in front
-restricts where it starts, a weaker postcondition, a stronger rely or a weaker guarantee is met
-by what meets the original, and a specification relates only states that rely and guarantee
-steps connect (trading). -/
+specification after another relates by the composition `a ○ b` of their relations, a test in
+front restricts where it starts, a weaker postcondition, a stronger rely or a weaker guarantee is
+met by what meets the original, and a specification relates only states that rely and guarantee
+steps connect, `relRTC (r ∪ g)` being the reflexive transitive closure (trading). -/
 
 example (r g a b : Set (α × α)) : (rgt r g a : C) ⨾ rgt r g b ≤ rgt r g (a ○ b) :=
   rgt_seq r g a b

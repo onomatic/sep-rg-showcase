@@ -5,16 +5,16 @@ import Obs
 
 ## The problem
 
-The algebra of section 2 is large. The classes the rest of the development uses ask for
-**74 laws**, beyond those of a completely distributive lattice (each a field of a class that is
-a proposition; counted below, by `lawCount`):
+The algebra of S2 is large. The classes the rest of the development uses, S2's algebra and the maps
+between state types used by data refinement (S6), ask for **74 laws**, beyond those of a completely
+distributive lattice (each a field of a class that is a proposition; counted below, by `lawCount`):
 
 | class | laws |
 | --- | --- |
 | `SeqAlgebra`, `RelyGuaranteeAlgebra` | 20 |
 | `SeqTests`, `Tests` | 5 |
 | `Steps`, `SyncSteps`, `AtomicSteps`, `InfiniteSync` | 27 |
-| `StateMaps` (along onto maps of states, used by data refinement) | 15 |
+| `StateMaps` (along surjective maps of states, used by data refinement) | 15 |
 | `SubsetMaps` (along inclusions of subsets) | 7 |
 
 Checking these directly for a semantics, say traces, means one long proof per law, each
@@ -32,15 +32,20 @@ Start from something much simpler, and lift.
    short), or it aborted. A failed observation is below its extensions, an aborted one above
    them.
 3. **Commands are lower sets** of flagged observations, containing the immediate failures
-   (`Obs.Cmd`). Lower sets of a preorder form a completely distributive lattice for free: choice
-   is union, `⊤` is abort, `⊥` is magic.
+   (`Obs.Cmd`; `Flagged.fails P` names those failures). Lower sets of a preorder form a completely
+   distributive lattice for free: choice is union, `⊤` is abort, `⊥` is magic.
 4. **Operations are convolutions.** `⨾` is the convolution of concatenation. Weak conjunction is
    a weak meet, from the order relating an abort to the runs through it. Parallel composition is
-   a convolution over a **span** of relabellings, `c ∥ d = ∃_merge (fst* c ⋒ snd* d)`: pull each
-   thread back to observations of a pair, conjoin, push forward along the merge. A span
-   generalises convolution: weak conjunction is the identity span, and separating conjunction is
-   the same construction over a span of states rather than of labels.
-5. **Maps between state types** are pulling back and pushing forward along maps of observations,
+   a convolution over a **span** of relabellings of who takes each step (each step of a run is
+   labelled by an `Agent`: the program or the environment): `c ∥ d = ∃_merge (fst* c ⋒ snd* d)`.
+   That is, pull each thread back along the relabelling from runs of the pair to runs of that
+   thread (`fst*`, `snd*`), conjoin, and push forward along the relabelling that merges the two
+   (`∃_merge`, the image). Relabelling is what `IndexedObs` provides. Separating conjunction is
+   the same construction over a span of states rather than of labels (in the main development;
+   not shown here).
+5. **Steps** come from observations that are a unit or a step followed by an observation
+   (`StepObs`), and infinite runs from their finite prefixes (`CompleteSteps`).
+6. **Maps between state types** are pulling back and pushing forward along maps of observations,
    so `StateMaps` and `SubsetMaps` come from the same functoriality.
 
 ## The result
@@ -55,7 +60,8 @@ provides **26 laws** instead of 74, each a simple fact about its observations:
 | `StepObs` | 6 | an observation is a unit or a step followed by an observation |
 | `CompleteSteps` | 3 | observations are determined by, and are limits of, their finite prefixes |
 
-Runs, finite or infinite, are one instance (`Obs.Run`). Another baseline semantics, with other
+Runs, finite or infinite, are one instance: `Runs σ Agent`, runs over states `σ`, each step
+labelled by who took it. Another baseline semantics, with other
 kinds of observations, labels or steps, provides these 26 and inherits the whole algebra. Below,
 the counts are checked, and a concrete run is shown to be a run of a command.
 -/
@@ -100,7 +106,8 @@ section Generic
 
 variable {O P : Type*} [SeqObs O P]
 
-/-- Sequential composition is the convolution of concatenation. -/
+/-- Sequential composition is the convolution of concatenation: an observation of `c ⨾ d` is below
+one of `c` followed by one of `d` (`Flagged.sq`, concatenation of flagged observations). -/
 example (c d : Cmd (Flagged.fails P)) (x : Flagged P) :
     x ∈ (Cmd.seq c d).carrier ↔ ∃ a ∈ c.carrier, ∃ b ∈ d.carrier, x ≤ Flagged.sq a b :=
   Cmd.mem_seq
@@ -113,7 +120,7 @@ end Generic
 
 variable (S : Type)
 
-/-- Parallel composition over runs is the convolution over the span of agents. -/
+/-- Parallel composition over runs is the convolution over the span of relabellings of agents. -/
 example (c d : Cmd (Flagged.fails (Runs S Agent))) :
     RelyGuaranteeAlgebra.par c d =
       Cmd.push (Indexed.span (Runs S)).merge
@@ -145,8 +152,9 @@ example : twoSteps ∈ (π {(0, 1)} ⨾ π {(1, 3)} : Cmd (Flagged.fails (Runs �
     ⟨StepObs.step 1 .prog 3, .done⟩, Cmd.mem_stepCmd.mpr (.inr ⟨1, 3, rfl, le_rfl⟩),
     by rw [Flagged.sq_done_pos rfl]; rfl⟩
 
-/-- The model is not degenerate: it separates total from partial correctness, since running
-forever does not terminate. -/
+/-- The model is not degenerate: `terminate`, the finite runs only, is strictly below `chaos`,
+which also has the infinite ones; so running forever is told apart from terminating, total
+correctness from partial. -/
 example [Nonempty S] :
     (terminate (α := S) : Cmd (Flagged.fails (Runs S Agent))) < RelyGuaranteeAlgebra.chaos :=
   Run.terminate_lt_chaos

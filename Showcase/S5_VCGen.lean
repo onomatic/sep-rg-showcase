@@ -6,10 +6,11 @@ import Showcase.S4_Programs
 # 5. `rg_vcgen` against Lean's own `vcgen`
 
 Lean ships a verification-condition generator for monadic programs: `vcgen` (the successor of
-`mvcgen`, experimental in this toolchain, over the program logic `Std.WP`). Given a Hoare
-triple `⦃P⦄ prog ⦃Q⦄` for a program in a monad with a weakest-precondition interpretation
-(`StateM`, `ExceptT`, `ReaderT`, `OptionT`, …), it computes the weakest precondition backwards through the program, using invariants for
-loops and registered specifications (`@[spec]`) for calls, and leaves the conditions to `grind`.
+`mvcgen`, experimental in this toolchain, over the program logic `Std.WP`). Given a Hoare triple
+`⦃P⦄ prog ⦃Q⦄` for a program in a monad with a weakest-precondition interpretation (`StateM`,
+`ExceptT`, `ReaderT`, `OptionT`, …), it computes the weakest precondition backwards through the
+program, using invariants for loops and registered specifications (`@[spec]`) for calls, and leaves
+the conditions to `grind`.
 
 `rg_vcgen` does the same job for programs in `Comp`, and this file makes the case that it does
 everything `vcgen` does, and more.
@@ -31,7 +32,7 @@ everything `vcgen` does, and more.
 | Hoare triples | `⦃P⦄ x ⦃Q⦄` | `RGTriple`, and relational specifications `x ≤ Comp.spec …` |
 | postconditions | of the final state; the initial one through a ghost variable (`s = n`) | relations between initial and final states |
 | `StateT`, `ReaderT`, `ExceptT`, `OptionT` | yes | yes, over `Comp` |
-| other monads | by a `WP` instance | by a monad morphism into `Comp` (`RGInterp`, §4) |
+| other monads | by a `WP` instance | by a monad morphism into `Comp` (`RGInterp`, S4) |
 | deeply embedded languages | by a `WP` instance for the syntax | by a meaning in `Comp`, by structural recursion; unknown parts by hypotheses |
 | `if`, `match`, early `return` | yes | yes |
 | `for` loops | invariant over the elements consumed | specification of the rest of the loop |
@@ -45,13 +46,13 @@ everything `vcgen` does, and more.
 Where `vcgen` is ahead: it is part of Lean, more widely used, and has a larger library of
 specifications for the standard library's operations; and its assertions can be chosen for each
 kind of program (an environment and a state, say), where `rg_vcgen`'s are always relations on one
-state type. `rg_vcgen` is a research prototype; its conditions are about relations, so a
-specification that mentions the initial state needs no ghost variable.
+state type. And `rg_vcgen` is a research prototype.
 
 The two are compatible: programs under a rely can be given to `vcgen` itself
 (`RGAlgebra.StdWP`, a prototype), the rely and guarantee fixed by the program's type and the
-primitives' triples being `rg_vcgen`'s rules, and its tests prove this file's examples with
-`vcgen` and `grind`, parallel threads included. The rely-guarantee reasoning stays in the
+primitives' triples being `rg_vcgen`'s rules; the main development's
+`RGAlgebraTest/StdWP.lean` proves versions of this file's examples that way, with `vcgen` and
+`grind`, parallel threads included. The rely-guarantee reasoning stays in the
 algebra; `vcgen` only sequences it.
 -/
 
@@ -108,8 +109,9 @@ example (n amt : ℕ) : ⦃ fun s => s = n ⦄ (withdraw amt : ExceptT String (S
 /-! ### By `rg_vcgen`, in `Comp`
 
 The same programs, at `Comp`, where each state operation is one atomic step on a shared counter
-(the instance of §4). Specified `atspec q`, that is `alone ⋒ tspec q`, under the rely `alone`
-that nobody else changes the state, the claims are those above: the postcondition
+(the instance of S4). Specified `atspec q`, that is `rgt (Set.diagonal ℕ) Set.univ q` (S4), or
+`alone ⋒ tspec q`, under the rely `alone` that nobody else changes the state, the claims are
+those above: the postcondition
 `q` relates the initial state to the final one directly, so no ghost variable is needed. -/
 
 section SameClaims
@@ -120,6 +122,8 @@ example : (addFour : Comp C Unit) ≤
     Comp.spec fun _ => atspec {x | x.2 = x.1 + 4} := by
   rg_vcgen with grind
 
+/-- A `for` loop takes the specification of the rest of the loop, `suf` being the iterations
+still to go (`vcgen`'s invariant is over `pref`, those done). -/
 example (k : ℕ) : (addTwos k : Comp C Unit) ≤
     Comp.spec fun _ => atspec {x | x.2 = x.1 + 2 * k} := by
   rg_vcgen [fun suf _ _ => atspec {x | x.2 = x.1 + 2 * suf.length}]
@@ -168,8 +172,8 @@ the same triple of it. In `Comp` the read and the write are separate steps, and 
 may increase the counter between them; the write then lowers it, losing that update. The loop
 still ends `2 * k` higher than it started, but it no longer keeps to the guarantee `up`: asked
 for it, `rg_vcgen` leaves the condition `Set.diagonal ℕ ∪ {x | x.2 = v + 2} ⊆ up`, for the value
-`v` read, which is false. It is proved only with the guarantee `Set.univ`, and so cannot run
-beside a thread that relies on the counter going up. -/
+`v` read, which is false (below). It is proved here with the guarantee `Set.univ`, which
+promises nothing, and so it cannot run beside a thread that relies on the counter going up. -/
 
 def addTwosRacy {m : Type → Type} [Monad m] [MonadStateOf ℕ m] (k : ℕ) : m Unit := do
   for _ in [0:k] do
@@ -193,7 +197,13 @@ example (k : ℕ) : (addTwosRacy k : Comp C Unit) ≤
 
 end Interference
 
-/-! ### Two threads in parallel, each owning its counter -/
+/-! ### Two threads in parallel, each owning its counter
+
+Written against `MonadWorld` (from the library): atomic steps on a shared state, and running two
+programs in parallel; it runs in `IO` (`WorldIO`), and reduces to `Comp`. `funLens j` is the `j`th
+entry of the state, and `lensMoves l rel` the steps changing only `l`'s focus, by `rel`. Here `R j`
+is a rely, not a frame as in S4 and S8. `InfiniteSync` is what the parallel rule needs of the
+algebra. -/
 
 section Parallel
 
@@ -283,7 +293,8 @@ example : (bumpChecked : Comp C Unit) ≤ Comp.spec fun _ => atspec {x | x.2 = x
   rg_vcgen with grind
 
 /-- An assumption: the runs from below ten are dropped, so what is left withdraws ten exactly.
-That is its power, and its danger. -/
+That is its power, and its danger: the specification holds even from 5, where the assumption
+leaves no run at all. -/
 noncomputable def takeTen : Comp C Unit := do
   Comp.assume {s : ℕ | 10 ≤ s}
   modify (· - 10)
