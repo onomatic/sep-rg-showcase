@@ -5,7 +5,8 @@ Small, self-contained examples of where three Lean 4 libraries stand:
 [`rg-algebra`](https://github.com/onomatic/rg-algebra) (a rely-guarantee algebra for concurrent
 programs) and [`sep-rg`](https://github.com/onomatic/sep-rg) (separation logic on those
 programs). Each file opens with a short explanation and builds against the libraries, so every
-example is checked.
+example is checked. How the separation logic here differs from Iris's, an assertion language on
+its own rather than one tied to its program logic, is set out in [`Iris.md`](Iris.md).
 
 | File | Shows |
 | --- | --- |
@@ -17,6 +18,7 @@ example is checked.
 | `Showcase/S6_DataRefinement.lean` | Data refinement: what clients observe of a concrete block is what they observe of the abstract one (`Implements`). A functional coupling by `dr_vcgen`, with threads inside the block; thread-by-thread refinement of a parallel program; a relational coupling at the level of the block. |
 | `Showcase/S7_OutsideWorld.lean` | Talking to the outside world: programs written against a free monad of their interactions, run in `IO` and proved in `Comp`, a shallow embedding of `IO`'s semantics, under a rely for the rest of the world. A console program, and files shared with other processes, two threads run on files. |
 | `Showcase/S8_ZeroPage.lean` | Everything together: the 6502 loop clearing the zero page, beside a device thread, specified in separation logic and proved by `rg_vcgen`, the parallel composition included; left to the user are the loop's invariant, two values and arithmetic. |
+| `Showcase/S9_CodePointers.lean` | Code in the heap, without step-indexing: a machine whose heap holds code, run by jumping through pointers. One rule for the fetch–execute loop, from a set of codes fixed in advance and checked one by one. Landin's knot (a factorial that recurses only through a pointer) proved total, beside a thread that hot-swaps the code. |
 | `Showcase/Axioms.lean` | What it all rests on: every declaration here uses only Lean's own axioms, `propext`, `Classical.choice` and `Quot.sound`, checked when the file builds. |
 
 ## Building
@@ -49,7 +51,12 @@ Paths under `SepAlg/` are in `sep-alg`; under `RGAlgebra/`, `Obs/` and `RGAlgebr
   coupled, so it is exact for retrieve functions and ghost state, not relational couplings; those
   are handled at the level of the whole block. Program-against-program refinement is lockstep,
   one concrete step per abstract step.
-- The separation logic of `SepAlg` has no step-indexing, higher-order ghost state or invariants.
+- There is no step-indexing. Code in the heap is verified through a set of codes fixed in advance
+  (S9); a set the specification must define in terms of itself, as for semantic types of
+  higher-order functions or propositions stored in the heap, is out of reach (`Iris.md`).
+- S9 is stated with sets of states, not separation logic: its rule for the fetch–execute loop
+  is proved by hand over sets of states, since which code is fetched depends on the state, and
+  `rg_vcgen`, computing preconditions backwards, would have to run a code it does not yet know.
 - Data refinement and separation logic do not meet yet: couplings are relations on states, not
   assertions.
 - A method's contract (S5) is used at a call through the contract as a program and the
