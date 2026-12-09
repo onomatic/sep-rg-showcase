@@ -195,6 +195,13 @@ is `A`, so `sep_name a b h` turns `A * B * (A * B -∗ Q) ≤ R` into
 as q` uses the wand named `h` on the factors named `a` and `b`. Without names, a factor is found
 by matching (`sep_cancel`) or by a pattern (`sep_mp (P -∗ _)`, `grw_in`).
 
+MoSeL serves any logic that is a BI. These tactics need less, and serve more: `ac_cancel` needs a
+monotone, associative, commutative operator, `res_mp` a residual, names and `grw_in` the order. So
+they work as they are on refinements between the commands of the rely-guarantee algebra (S2):
+parallel composition and weak conjunction are such operators, and commands form a frame, in which
+Heyting implication is the residual of `⊓`. Only `sep_pull`, which distributes the separating
+conjunction over joins, is particular to separation logic.
+
 ## A proof mode, if wanted
 
 Nothing here needs one. iris-lean's proof mode is written against an interface for

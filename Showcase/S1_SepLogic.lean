@@ -3,6 +3,7 @@ import SepAlg.Prism
 import SepAlg.Ghost
 import SepRG.SLSplit
 import SepAlg.Tactic
+import RGAlgebra.GrwIn
 
 /-!
 # 1. Separation logic for any state type, with no user input
@@ -47,6 +48,14 @@ there the shares agree on the value.
 The tactics are generic too. `sep_solve` is two tactics that know nothing about separation logic:
 `ac_cancel`, cancelling common factors of any monotone associative commutative operator, and
 `residuate`, using any residuation adjunction (the wand, or Heyting implication).
+
+What a proof mode does is done in the entailment itself, by lattice laws: big separating
+conjunctions are `Finset.prod`, with Mathlib's lemmas and `gcongr`; `sep_pull` moves
+existentials and pure facts into Lean; `sep_name` names the resources, so that `sep_mp h using
+[x, y] as q` uses the wand named `h` on the resources named `x` and `y`; `grw_in` replaces a part
+in place, in whichever direction its position asks for; and `sep_auto` searches with these laws.
+Apart from `sep_pull`, none of this is particular to separation logic: S2 uses the same tactics
+inside refinements between commands.
 -/
 
 namespace Showcase.SepLogic
@@ -163,6 +172,64 @@ example : ∃ r, ((bitL 0 ↦ₐ false) * (bitL 3 ↦ₐ false)) r :=
 example {n : ℕ} (hn : n ∈ embed ((bitL 0 ↦ₐ false) * (bitL 3 ↦ₐ false))) :
     setBits n ∈ embed ((bitL 0 ↦ₐ true) * (bitL 3 ↦ₐ true)) :=
   setBits_spec.sound hn
+
+/-! ### Working inside an entailment
+
+The goal `P ≤ Q` is the whole context: no proof mode holds the resources apart from it. Each
+move below is a law of a complete lattice or a quantale, packaged as a tactic. -/
+
+/-- A big separating conjunction is `Finset.prod`, a frame like any other: setting bit 0
+leaves the bits of `s` as they are. -/
+example (s : Finset ℕ) (v : ℕ → Bool) :
+    Triple ((bitL 0 ↦ₐ false) * ∏ i ∈ s, (bitL i ↦ₐ v i)) (setTo (bitL 0) true)
+      ((bitL 0 ↦ₐ true) * ∏ i ∈ s, (bitL i ↦ₐ v i)) :=
+  (triple_set (bitL 0) false true).apply (by sep_solve)
+
+/-- Assertions are an ordered commutative monoid, so `gcongr` goes through a big conjunction,
+conjunct by conjunct. -/
+example (s : Finset ℕ) (P : ℕ → Assertion (closedResource ℕ))
+    (h : ∀ i ∈ s, (bitL i ↦ₐ true) ≤ P i) :
+    ∏ i ∈ s, (bitL i ↦ₐ true) ≤ ∏ i ∈ s, P i := by
+  gcongr with i hi
+  exact h i hi
+
+/-- An existential and a pure fact among the resources become a variable and a hypothesis in
+Lean (`sep_pull b hb`), as Iris's `iDestruct … as (b) "[% H]"` does. -/
+example (R : Assertion (closedResource ℕ)) :
+    (⨆ b, (bitL 0 ↦ₐ b) * ⌜b = true⌝) * R ≤ (bitL 0 ↦ₐ true) * R := by
+  sep_pull b hb
+  subst hb
+  exact le_rfl
+
+/-- Named resources: the goal reads as a context, and the wand named `h` is used on the
+resources named `x` and `y`, its conclusion named `q`, as Iris's
+`iDestruct ("h" with "[x y]") as "q"` does. A name changes nothing proved: `x ∷ A` is `A`. -/
+example (Q R : Assertion (closedResource St)) :
+    (xL ↦ₐ 1) * R * (yL ↦ₐ 2) * ((xL ↦ₐ 1) * (yL ↦ₐ 2) -∗ Q) ≤ Q * R := by
+  sep_name x r y h
+  -- x ∷ (xL ↦ₐ 1) * r ∷ R * y ∷ (yL ↦ₐ 2) * h ∷ ((xL ↦ₐ 1) * (yL ↦ₐ 2) -∗ Q) ≤ Q * R
+  sep_mp h using [x, y] as q
+  -- q ∷ Q * r ∷ R ≤ Q * R
+  sep_solve
+
+/-- Replacing a part in place. Left of a wand the position is antitone, so replacing `xL ↦ₐ 1`
+by `P` asks for `P ≤ xL ↦ₐ 1`, found from the registered monotonicity of `∗` and `-∗`. -/
+example (P Q R S : Assertion (closedResource St)) (h : P ≤ (xL ↦ₐ 1))
+    (k : (P -∗ Q) * R ≤ S) : ((xL ↦ₐ 1) -∗ Q) * R ≤ S := by
+  grw_in (xL ↦ₐ 1) => P
+  · exact k
+  · exact h
+
+/-- Search, with only these laws: a wand used, and a frame cancelled. -/
+example (Q : Assertion (closedResource ℕ)) :
+    (bitL 0 ↦ₐ true) * (bitL 3 ↦ₐ false) * ((bitL 0 ↦ₐ true) -∗ Q) ≤
+      Q * (bitL 3 ↦ₐ false) := by
+  sep_auto
+
+/-- An existential on the right, its witness found by unification and its pure fact proved. -/
+example : (bitL 0 ↦ₐ true) * (bitL 3 ↦ₐ false) ≤
+    (⨆ b, (bitL 0 ↦ₐ b) * ⌜b = true⌝) * (bitL 3 ↦ₐ false) := by
+  sep_auto
 
 /-! ### Prisms: separating the cases of a sum
 

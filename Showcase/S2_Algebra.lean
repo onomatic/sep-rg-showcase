@@ -1,4 +1,5 @@
 import RGAlgebra
+import SepRG.CommandTactics
 
 /-!
 # 2. Rely-guarantee algebra, encoded in Lean
@@ -24,7 +25,9 @@ The order is the dual of the one in Hayes's papers, as in the Isabelle developme
 composition distributes over joins (as in the quantales of separation logic): `c ≤ d` means `c`
 refines `d`, `⊔` is nondeterministic choice, `⊤` is abort and `⊥` is magic (infeasible).
 
-Each law below is an `example`, checked against the library.
+Each law below is an `example`, checked against the library. The last section works inside
+refinements with the tactics S1 uses inside entailments, which are lattice-theoretic and so apply
+here unchanged.
 -/
 
 namespace Showcase.Algebra
@@ -226,5 +229,56 @@ example (r : Set (α × α)) (c d : C) :
   rely_conj_seq r c d
 
 end RelyGuarantee
+
+/-! ## 5. Working inside a refinement
+
+The tactics S1 uses inside separation-logic entailments need only lattice structure: `ac_cancel`
+a monotone, associative, commutative operator, `residuate` and `res_mp` a residual, names
+(`x ∷ c`) and `grw_in` the order itself. Parallel composition and weak conjunction are such
+operators, with units `skip` and `chaos`, and commands form a completely distributive lattice, so
+a frame, in which Heyting implication `⇨` is the residual of `⊓`. So the same tactics work on
+refinements between commands. (`SepRG.CommandTactics` registers `∥` and `⋒`.) Only `sep_pull`,
+which distributes the separating conjunction over joins, is particular to separation logic. -/
+
+section Tactics
+
+variable {α : Type} {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set α)] [SyncSteps C α]
+
+/-- Threads common to both sides cancel, in any order; the rest is left to show. -/
+example (c d d' e : C) (h : d ≤ d') : c ∥ d ∥ e ≤ e ∥ c ∥ d' := by
+  ac_cancel
+  exact h
+
+/-- Weakening a guarantee under a rely is cancellation: the rely and the command cancel, and
+the guarantees are left. -/
+example (r g g' : Set (α × α)) (c : C) (h : g ⊆ g') :
+    rely r ⋒ guar g ⋒ c ≤ c ⋒ guar g' ⋒ (rely r : C) := by
+  ac_cancel
+  exact guar_mono h
+
+/-- Modus ponens with named commands: `h`, the weakest command that refines `d` alongside `c`,
+used with `x`, gives `d`, named `q`. -/
+example (c d e : C) : c ⊓ e ⊓ (c ⇨ d) ≤ d ⊓ e := by
+  name_factors x y h
+  -- x ∷ c ⊓ y ∷ e ⊓ h ∷ (c ⇨ d) ≤ d ⊓ e
+  res_mp h using [x] as q
+  -- q ∷ d ⊓ y ∷ e ≤ d ⊓ e
+  ac_cancel
+
+/-- Replacing a part in place: a rely is antitone, so weakening `rely r` to `rely r'` inside a
+sequential composition asks for `r' ⊆ r`. -/
+example (r r' : Set (α × α)) (c d s : C) (h : r' ⊆ r)
+    (k : (rely r' ⋒ c) ⨾ d ≤ s) : (rely r ⋒ c) ⨾ d ≤ s := by
+  grw_in (rely r : C) => rely r'
+  · exact k
+  · exact rely_mono h
+
+/-- Search: a choice among infinitely many threads, its witness found by unification. -/
+example (c : C) (f : ℕ → C) : c ∥ f 2 ≤ ⨆ n, c ∥ f n := by sep_auto
+
+/-- Search with the residual of `⊓`. -/
+example (c d e : C) : c ⊓ e ⊓ (c ⇨ d) ≤ d ⊓ e := by sep_auto
+
+end Tactics
 
 end Showcase.Algebra
