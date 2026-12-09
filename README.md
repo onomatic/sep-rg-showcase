@@ -47,16 +47,34 @@ Paths under `SepAlg/` are in `sep-alg`; under `RGAlgebra/`, `Obs/` and `RGAlgebr
 
 ## Limits worth stating
 
+- Runs are compared step for step. The model's traces are not closed under stuttering (adding
+  steps that change nothing) or mumbling (merging consecutive steps into one), as Brookes's
+  transition traces are. So in coupled refinement (`CoupledRef`) each concrete step, the
+  program's or the environment's, is paired with one abstract step of the same kind, and the
+  coupling and the abstract program must both allow the pair. This is not lockstep as such: a
+  concrete step that leaves the abstract state alone is matched whenever the abstract program
+  allows a step that changes nothing there, as a rely-guarantee specification with a reflexive
+  guarantee does, or a padded step (`pstep`) or idling (`idle`); a bare abstract step (`atom`)
+  does not. Mumbling is likewise a choice made in the abstract program: one concrete step
+  matches `step r ⨾ step s` when the abstract program offers `step r ⨾ step s ⊔ step (r ∘ s)`.
+  Closing every specification under it would be unusual for concurrency, since a specification
+  could then run the whole program as one atomic step; how much it is worth in practice is
+  unexplored. Atomicity refinement in the usual direction, fine-grained concrete steps refining
+  an atomic abstract one, is stuttering around a linearisation point, with the coupling relating
+  the intermediate states to the unchanged abstract state (`SepRG.DataRef`). Stuttering is
+  otherwise handled by explicit padding and by equality under a rely (`RelyClose`), not by a
+  closure built into the model.
 - Thread-by-thread refinement (`CoupledRef`) quantifies over every abstract trajectory that stays
   coupled, so it is exact for retrieve functions and ghost state, not relational couplings; those
-  are handled at the level of the whole block. Program-against-program refinement is lockstep,
-  one concrete step per abstract step.
+  are handled at the level of the whole block.
 - There is no step-indexing. Code in the heap is verified through a set of codes fixed in advance
   (S9); a set the specification must define in terms of itself, as for semantic types of
-  higher-order functions or propositions stored in the heap, is out of reach (`Iris.md`).
-- S9 is stated with sets of states, not separation logic: its rule for the fetch–execute loop
-  is proved by hand over sets of states, since which code is fetched depends on the state, and
-  `rg_vcgen`, computing preconditions backwards, would have to run a code it does not yet know.
+  higher-order functions or propositions stored in the heap, is out of reach (`Iris.md`). This
+  limits modular specifications of higher-order libraries for every client, and metatheory such
+  as type soundness, rather than the verification of a fixed program.
+- S9 is stated with sets of states, not separation logic: its rule for the fetch–execute loop is
+  proved by `rg_vcgen`, which takes the code fetched by its specification, a hypothesis, while the
+  separation-logic engine takes specifications only from registered lemmas so far.
 - Data refinement and separation logic do not meet yet: couplings are relations on states, not
   assertions.
 - A method's contract (S5) is used at a call through the contract as a program and the

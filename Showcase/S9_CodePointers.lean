@@ -33,11 +33,13 @@ that obligation, there is no recursive equation to solve.
 
 The triples are total (`Comp.RGTriple`): the program also halts.
 
-They are stated with sets of states, not separation logic, because the rule for the
-fetch–execute loop is proved by hand, from the library's rules for triples over sets of states.
-It needs its own rule: computing preconditions backwards, `rg_vcgen` would have to run a code it
-does not yet know, since which code is fetched depends on the state. The code itself, once
-known, is proved by `rg_vcgen`.
+Everything is proved by `rg_vcgen`, the rule for the fetch–execute loop included. Computing
+preconditions backwards, it never runs the code fetched, which depends on the state and is not
+known: it takes it by its specification, a hypothesis of the rule, with its premise `c ∈ K`
+asserted first, and the loop by a bound kept as ghost state. What is left is that `p` holds a
+code of `K` when fetched, and that the bound goes down. The triples are over sets of states: the
+separation-logic engine takes the specifications of programs from registered lemmas, not yet
+from hypotheses.
 
 What this approach does not cover is a set of acceptable codes that must be *defined* by the
 specification in terms of itself, with the set occurring negatively (in a precondition). Examples
@@ -141,44 +143,33 @@ variable {r g : Set (Mach × Mach)}
 
 /-- Running from the code at `p`: if every code of `K` halts in `Q`, or jumps through `p` with the
 invariant at a smaller bound and `p` still holding a code of `K`, then so does the machine. The
-obligation on `K` mentions `K`, but `K` is fixed: it is checked of each member, not solved for. By
-the library's rule for loops with a bound (`Comp.RGTriple.loop_ghost`). -/
+obligation on `K` mentions `K`, but `K` is fixed: it is checked of each member, not solved for.
+
+By `rg_vcgen`, which never runs a code it does not know: the code fetched is taken by its
+specification, the hypothesis `hK`, with its premise `c ∈ K` asserted first; and the loop by its
+specification from a state at some bound, the bound kept as ghost state (`Comp.GhostBound`). What
+is left is that the cell `p` holds a code of `K` when fetched, and that the bound goes down. -/
 theorem runFrom_triple (K : Set Code) (p : ℕ) (J : ℕ → Set Mach) (Q : Set Mach)
-    (hK : ∀ c ∈ K, ∀ k, Comp.RGTriple r g (J k ∩ PointsInto K p) (exec c : Comp C (Option ℕ))
-      fun res => match res with
+    (hK : ∀ c ∈ K, (exec c : Comp C (Option ℕ)) ≤ Comp.spec fun res => rgt r g
+      {x | ∀ k, x.1 ∈ J k ∩ PointsInto K p → x.2 ∈ match res with
         | none => Q
-        | some a => {_s | a = p} ∩ ⋃ n, ⋃ (_ : n < k), J n ∩ PointsInto K p) (k : ℕ) :
-    Comp.RGTriple r g (J k ∩ PointsInto K p) (runFrom p : Comp C Unit) fun _ => Q := by
-  unfold runFrom
-  dsimp only
-  refine Comp.RGTriple.bind (q := fun _ => Q) ?_ fun _ => Comp.RGTriple.pure subset_rfl
-  -- The loop's invariant: the address is `p`, and `J` holds at some bound.
-  refine Comp.RGTriple.conseq ?hp (fun _ => subset_rfl) (Comp.RGTriple.loop_ghost
-    (I := fun k a => {s | a = p} ∩ (J k ∩ PointsInto K p)) (fun k a => ?step) p)
-  case hp => exact fun s hs => Set.mem_iUnion.mpr ⟨k, rfl, hs⟩
-  refine Comp.RGTriple.bind (Comp.RGTriple.read (cell a).get) fun v => ?_
-  cases v with
-  | num m =>
-    -- `p` holds code, so a number is never fetched.
-    refine Comp.RGTriple.of_empty.conseq ?_ fun _ => subset_rfl
-    rintro s ⟨⟨rfl, -, c, -, hc⟩, hv⟩
-    simp_all
-  | code c =>
-    by_cases hc : c ∈ K
-    · dsimp only
-      refine Comp.RGTriple.bind ((hK c hc k).conseq (fun s hs => hs.1.2) fun _ => subset_rfl)
-        fun res => ?_
-      cases res with
-      | none => exact Comp.RGTriple.pure subset_rfl
-      | some a' =>
-        refine Comp.RGTriple.pure ?_
-        rintro s ⟨rfl, hs⟩
-        obtain ⟨n, hn, hs⟩ := Set.mem_iUnion₂.mp hs
-        exact Set.mem_iUnion₂.mpr ⟨n, hn, rfl, hs⟩
-    · -- `p` holds a code of `K`, so no other code is fetched.
-      refine Comp.RGTriple.of_empty.conseq ?_ fun _ => subset_rfl
-      rintro s ⟨⟨rfl, -, c', hc', hs⟩, hv⟩
-      simp_all
+        | some a => {_s | a = p} ∩ ⋃ n, ⋃ (_ : n < k), J n ∩ PointsInto K p}) :
+    Comp.RGTriple r g (⋃ k, J k ∩ PointsInto K p) (runFrom p : Comp C Unit) fun _ => Q := by
+  -- The rest of the loop ends in `Q`, from the address `p` with the invariant at some bound.
+  rg_vcgen [(fun _ _ => rgt r g {x | x.2 ∈ Q}, ⟨fun k a => {_s | a = p} ∩ (J k ∩ PointsInto K p)⟩)]
+  case vc => exact fun s hs => ⟨hs, fun _ h => h.2⟩
+  case step =>
+    -- `p` holds a code of `K`: it is the one fetched, and it lands at a smaller bound.
+    rintro s ⟨rfl, hJ, c, hc, hs⟩
+    rw [show (cell b).get s = .code c from hs]
+    refine ⟨hc, fun res y ⟨_, hy⟩ => ?_⟩
+    have h := hy k ⟨hJ, c, hc, hs⟩
+    cases res with
+    | none => exact h
+    | some a =>
+      obtain ⟨rfl, h⟩ := h
+      obtain ⟨n, hn, hJn⟩ := Set.mem_iUnion₂.mp h
+      exact ⟨Set.mem_iUnion₂.mpr ⟨n, hn, rfl, hJn⟩, fun _ h => h.2⟩
 
 /-! ### Landin's knot, with hot-swapping -/
 
@@ -241,29 +232,36 @@ theorem fact_step {acc n N : ℕ} (h : acc * n.factorial = N.factorial) (hn : n 
 /-- The obligation of `runFrom_triple`, for both bodies, under the rely that either may be
 installed at any moment. `rg_vcgen` runs each body; what is left is that each round keeps the
 invariant, wherever the environment acts. -/
-theorem bodies_obey (p N : ℕ) : ∀ c ∈ Bodies p, ∀ k,
-    Comp.RGTriple (Installs (Bodies p) p) Set.univ (Fact N k ∩ PointsInto (Bodies p) p)
-      (exec c : Comp C (Option ℕ)) fun res => match res with
-        | none => {s | s.acc = N.factorial}
-        | some a => {_s | a = p} ∩ ⋃ n, ⋃ (_ : n < k), Fact N n ∩ PointsInto (Bodies p) p := by
-  rintro c (rfl | rfl) k <;> rg_vcgen <;> rintro s ⟨⟨hk, hacc⟩, hp⟩
+theorem bodies_obey (p N : ℕ) : ∀ c ∈ Bodies p,
+    (exec c : Comp C (Option ℕ)) ≤ Comp.spec fun res => rgt (Installs (Bodies p) p) Set.univ
+      {x | ∀ k, x.1 ∈ Fact N k ∩ PointsInto (Bodies p) p → x.2 ∈ match res with
+        | none => {s : Mach | s.acc = N.factorial}
+        | some a => {_s | a = p} ∩ ⋃ n, ⋃ (_ : n < k), Fact N n ∩ PointsInto (Bodies p) p} := by
+  rintro c (rfl | rfl) <;> rg_vcgen <;> intro s
   · -- One round, then a jump at a smaller bound.
-    refine ⟨fun h0 => by simpa [h0] using hacc, fun h0 y h₁ y₁ h₂ y₂ h₃ y₃ h₄ => ?_⟩
+    refine ⟨fun h0 k ⟨⟨_, hacc⟩, _⟩ => by simpa [h0] using hacc,
+      fun h0 y h₁ y₁ h₂ y₂ h₃ y₃ h₄ k ⟨⟨hk, hacc⟩, hp⟩ => ?_⟩
     obtain ⟨hn, ha, hp⟩ := Installs.round hp h₁ h₂ h₃ h₄
     refine Set.mem_iUnion₂.mpr ⟨s.n, by omega, ⟨by omega, ?_⟩, hp⟩
     rw [ha, hn]
     exact fact_step hacc h0
   · -- Two rounds, each of which may halt.
-    refine ⟨fun h0 => by simpa [h0] using hacc, fun h0 y h₁ y₁ h₂ y₂ h₃ y₃ h₄ => ?_⟩
-    obtain ⟨hn, ha, hp⟩ := Installs.round hp h₁ h₂ h₃ h₄
-    have hacc' : y₃.acc * y₃.n.factorial = N.factorial := by
-      rw [ha, hn]
-      exact fact_step hacc h0
-    refine ⟨fun h0' => by simpa [h0'] using hacc', fun h0' z h₁ z₁ h₂ z₂ h₃ z₃ h₄ => ?_⟩
-    obtain ⟨hn', ha', hp⟩ := Installs.round hp h₁ h₂ h₃ h₄
-    refine Set.mem_iUnion₂.mpr ⟨z₃.n + 1, by omega, ⟨rfl, ?_⟩, hp⟩
-    rw [ha', hn']
-    exact fact_step hacc' h0'
+    refine ⟨fun h0 k ⟨⟨_, hacc⟩, _⟩ => by simpa [h0] using hacc,
+      fun h0 y h₁ y₁ h₂ y₂ h₃ y₃ h₄ => ⟨fun h0' k ⟨⟨_, hacc⟩, hp⟩ => ?_,
+        fun h0' z h₁' z₁ h₂' z₂ h₃' z₃ h₄' k ⟨⟨hk, hacc⟩, hp⟩ => ?_⟩⟩
+    · obtain ⟨hn, ha, -⟩ := Installs.round hp h₁ h₂ h₃ h₄
+      have hacc' : y₃.acc * y₃.n.factorial = N.factorial := by
+        rw [ha, hn]
+        exact fact_step hacc h0
+      simpa [h0'] using hacc'
+    · obtain ⟨hn, ha, hp⟩ := Installs.round hp h₁ h₂ h₃ h₄
+      have hacc' : y₃.acc * y₃.n.factorial = N.factorial := by
+        rw [ha, hn]
+        exact fact_step hacc h0
+      obtain ⟨hn', ha', hp⟩ := Installs.round hp h₁' h₂' h₃' h₄'
+      refine Set.mem_iUnion₂.mpr ⟨z₃.n + 1, by omega, ⟨rfl, ?_⟩, hp⟩
+      rw [ha', hn']
+      exact fact_step hacc' h0'
 
 /-- **Landin's knot**: from `n = N` and `acc = 1`, the knot ends with `acc = N!`, while the
 environment may install either body at `p` at any moment. -/
@@ -287,8 +285,8 @@ theorem knot_triple (p N : ℕ) :
     | some a =>
       by_cases ha : a = p
       · subst ha
-        exact (runFrom_triple _ _ _ _ (bodies_obey a N) (N + 1)).conseq (fun s hs => hs.2)
-          fun _ => subset_rfl
+        exact (runFrom_triple _ _ _ _ (bodies_obey a N)).conseq
+          (fun s hs => Set.mem_iUnion.mpr ⟨N + 1, hs.2⟩) fun _ => subset_rfl
       · exact Comp.RGTriple.of_empty.conseq (fun s hs => (ha hs.1).elim) fun _ => subset_rfl
 
 /-- Without interference, as a corollary: no environment is a stronger rely. -/

@@ -33,6 +33,6 @@ elab "#check_showcase_axioms" : command => do
         ok := false
   if ok then logInfo m!"{n} declarations, using only propext, Classical.choice and Quot.sound"
 
-/-- info: 447 declarations, using only propext, Classical.choice and Quot.sound -/
+/-- info: 449 declarations, using only propext, Classical.choice and Quot.sound -/
 #guard_msgs in
 #check_showcase_axioms
