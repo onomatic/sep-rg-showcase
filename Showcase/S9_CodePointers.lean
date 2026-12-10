@@ -306,12 +306,9 @@ theorem swap_triple (p : ℕ) :
       fun _ => Set.univ := by
   unfold swap
   rg_vcgen
-  rintro ⟨s, t⟩ (h | h)
-  · exact Installs.of_diagonal h
-  · change t = (cell p).set s (.code (body₂ p)) at h
-    subst h
-    exact ⟨rfl, rfl, fun a ha => by simp [Function.update_of_ne ha],
-      .inr ⟨body₂ p, .inr rfl, by simp⟩⟩
+  intro _ s
+  exact ⟨rfl, rfl, fun a ha => by simp [Function.update_of_ne ha],
+    .inr ⟨body₂ p, .inr rfl, by simp⟩⟩
 
 variable [InfiniteSync C Mach]
 

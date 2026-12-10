@@ -7,4 +7,5 @@ import Showcase.S6_DataRefinement
 import Showcase.S7_OutsideWorld
 import Showcase.S8_ZeroPage
 import Showcase.S9_CodePointers
+import Showcase.S10_Locks
 import Showcase.Axioms
