@@ -37,9 +37,9 @@ Everything is proved by `rg_vcgen`, the rule for the fetch–execute loop includ
 preconditions backwards, it never runs the code fetched, which depends on the state and is not
 known: it takes it by its specification, a hypothesis of the rule, with its premise `c ∈ K`
 asserted first, and the loop by a bound kept as ghost state. What is left is that `p` holds a
-code of `K` when fetched, and that the bound goes down. The triples are over sets of states: the
-separation-logic engine takes the specifications of programs from registered lemmas, not yet
-from hypotheses.
+code of `K` when fetched, and that the bound goes down. The rule is stated twice: with sets of
+states, which the knot below uses, and in separation logic (`runFrom_sl`), proved by the same
+tactic from the same kind of hypothesis.
 
 What this approach does not cover is a set of acceptable codes that must be *defined* by the
 specification in terms of itself, with the set occurring negatively (in a precondition). Examples
@@ -170,6 +170,40 @@ theorem runFrom_triple (K : Set Code) (p : ℕ) (J : ℕ → Set Mach) (Q : Set 
       obtain ⟨rfl, h⟩ := h
       obtain ⟨n, hn, hJn⟩ := Set.mem_iUnion₂.mp h
       exact ⟨Set.mem_iUnion₂.mpr ⟨n, hn, rfl, hJn⟩, fun _ h => h.2⟩
+
+/-! ### The rule in separation logic
+
+The same rule with assertions. The invariant `J k` and the postcondition `Q` are assertions,
+and so is "`p` holds a code of `K`" (`pointsIntoA`): some code, of `K`, at `p`. It is shared,
+not owned: the environment may install another code of `K` there, so the assertion says which
+codes, not which one. The obligation on `K` is a family of triples over frames for each code,
+with the premise `c ∈ K`, and each member relies on the environment keeping its frame
+(`frameRely`). Each part of the rule is a step of `rg_vcgen`: the code fetched is opened from
+`pointsIntoA`, taken by the hypothesis with its premise asserted, and the result it jumps to
+matched on, case by case. -/
+
+open PointedResource
+
+/-- Cell `p` holds a code of `K`, as an assertion. -/
+abbrev pointsIntoA (K : Set Code) (p : ℕ) : Assertion (closedResource Mach) :=
+  ⨆ c, ⌜c ∈ K⌝ * (cell p ↦ₐ .code c)
+
+/-- Running from the code at `p`, in separation logic: if every code of `K`, from the invariant
+at `k` and `p` holding a code of `K`, halts in `Q` or jumps through `p` where the invariant holds
+at a smaller bound, then running from `p` ends in `Q`, beside any frame the environment keeps.
+The annotation is the loop's invariant at bound `k`, with the address the loop holds, and what
+holds when it breaks. -/
+theorem runFrom_sl [SetRel.IsRefl r] [SetRel.IsTrans r] (K : Set Code) (p : ℕ)
+    (J : ℕ → Assertion (closedResource Mach)) (Q : Assertion (closedResource Mach))
+    (hK : ∀ c ∈ K, ∀ k, ∀ R, Comp.RGTriple (frameRely r R) g
+      (embed (J k * pointsIntoA K p * R)) (exec c : Comp C (Option ℕ)) fun res =>
+        embed ((match res with
+          | none => Q
+          | some a => ⌜a = p⌝ * ⨆ n, ⌜n < k⌝ * (J n * pointsIntoA K p)) * R)) :
+    ∀ R, Comp.RGTriple (frameRely r R) g (embed ((⨆ k, J k * pointsIntoA K p) * R))
+      (runFrom p : Comp C Unit) fun _ => embed (Q * R) := by
+  unfold runFrom
+  rg_vcgen [⟨fun k a => ⌜a = p⌝ * (J k * pointsIntoA K p), fun _ => Q⟩]
 
 /-! ### Landin's knot, with hot-swapping -/
 

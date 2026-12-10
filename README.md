@@ -18,7 +18,7 @@ its own rather than one tied to its program logic, is set out in [`Iris.md`](Iri
 | `Showcase/S6_DataRefinement.lean` | Data refinement: what clients observe of a concrete block is what they observe of the abstract one (`Implements`). A functional coupling by `dr_vcgen`, with threads inside the block; thread-by-thread refinement of a parallel program; a relational coupling at the level of the block. |
 | `Showcase/S7_OutsideWorld.lean` | Talking to the outside world: programs written against a free monad of their interactions, run in `IO` and proved in `Comp`, a shallow embedding of `IO`'s semantics, under a rely for the rest of the world. A console program, and files shared with other processes, two threads run on files. |
 | `Showcase/S8_ZeroPage.lean` | Everything together: the 6502 loop clearing the zero page, beside a device thread, specified in separation logic and proved by `rg_vcgen`, the parallel composition included; left to the user are the loop's invariant, two values and arithmetic. |
-| `Showcase/S9_CodePointers.lean` | Code in the heap, without step-indexing: a machine whose heap holds code, run by jumping through pointers. One rule for the fetch–execute loop, from a set of codes fixed in advance and checked one by one. Landin's knot (a factorial that recurses only through a pointer) proved total, beside a thread that hot-swaps the code. |
+| `Showcase/S9_CodePointers.lean` | Code in the heap, without step-indexing: a machine whose heap holds code, run by jumping through pointers. One rule for the fetch–execute loop, from a set of codes fixed in advance and checked one by one, stated with sets of states and in separation logic. Landin's knot (a factorial that recurses only through a pointer) proved total, beside a thread that hot-swaps the code. |
 | `Showcase/S10_Locks.lean` | A spinlock and the two counters it keeps equal, in two styles. Rely-guarantee: the whole thread by `rg_vcgen`, each step checked against the lock protocol from the states it can be taken in (Jones's rule), so a guarantee can depend on who holds the lock. Separation logic: the critical section proved by ownership as if alone, put under the lock by concurrent separation logic's rule, here a lemma: a triple whose runs stay where the lock is held needs its rely and guarantee only from there. How the two relate in the one algebra: the same statement proved both ways, ownership as a rely and guarantee that do not change over time, and a lock's phases as where they meet. Partial correctness: a thread may spin forever. |
 | `Showcase/Axioms.lean` | What it all rests on: every declaration here uses only Lean's own axioms, `propext`, `Classical.choice` and `Quot.sound`, checked when the file builds. |
 
@@ -73,9 +73,9 @@ Paths under `SepAlg/` are in `sep-alg`; under `RGAlgebra/`, `Obs/` and `RGAlgebr
   higher-order functions or propositions stored in the heap, is out of reach (`Iris.md`). This
   limits modular specifications of higher-order libraries for every client, and metatheory such
   as type soundness, rather than the verification of a fixed program.
-- S9 is stated with sets of states, not separation logic: its rule for the fetch–execute loop is
-  proved by `rg_vcgen`, which takes the code fetched by its specification, a hypothesis, while the
-  separation-logic engine takes specifications only from registered lemmas so far.
+- S9's knot is proved with sets of states. Its rule for the fetch–execute loop is also stated
+  in separation logic (`runFrom_sl`), but the knot's two bodies are checked against the
+  set-based version only.
 - Data refinement and separation logic do not meet yet: couplings are relations on states, not
   assertions.
 - A method's contract (S5) is used at a call through the contract as a program and the
