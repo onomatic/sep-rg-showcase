@@ -20,6 +20,7 @@ its own rather than one tied to its program logic, is set out in [`Iris.md`](Iri
 | `Showcase/S8_ZeroPage.lean` | Everything together: the 6502 loop clearing the zero page, beside a device thread, specified in separation logic and proved by `rg_vcgen`, the parallel composition included; left to the user are the loop's invariant, two values and arithmetic. |
 | `Showcase/S9_CodePointers.lean` | Code in the heap, without step-indexing: a machine whose heap holds code, run by jumping through pointers. One rule for the fetch–execute loop, from a set of codes fixed in advance and checked one by one, stated with sets of states and in separation logic. Landin's knot (a factorial that recurses only through a pointer) proved total, beside a thread that hot-swaps the code. |
 | `Showcase/S10_Locks.lean` | A spinlock and the two counters it keeps equal, in two styles. Rely-guarantee: the whole thread by `rg_vcgen`, each step checked against the lock protocol from the states it can be taken in (Jones's rule), so a guarantee can depend on who holds the lock. Separation logic: the critical section proved by ownership as if alone, put under the lock by concurrent separation logic's rule, here a lemma: a triple whose runs stay where the lock is held needs its rely and guarantee only from there. How the two relate in the one algebra: the same statement proved both ways, ownership as a rely and guarantee that do not change over time, and a lock's phases as where they meet. Partial correctness: a thread may spin forever. |
+| `Showcase/S11_TreeSearch.lean` | A binary search tree searched while other threads insert keys into it. The specification is the naive sequential search: with no interference it answers exactly whether the key was inserted, and beside inserting writers it may answer yes only if the key is there at the end, no only if it was not there at the start. Two lock-based refinements meet it. Coarse-grained: the naive search unchanged under one lock for the whole tree, its sequential proof reused by S10's rule for a critical section. Fine-grained: hand over hand with a lock per slot, by the invariant that the key, if inserted at the start, lies below the slot held, while writers work elsewhere in the tree. The writers are a rely: they keep to the locks, only add keys, never move one, and leave a key half written only where they hold the lock. Partial correctness. |
 | `Showcase/Axioms.lean` | What it all rests on: every declaration here uses only Lean's own axioms, `propext`, `Classical.choice` and `Quot.sound`, checked when the file builds. |
 
 ## Building
@@ -78,6 +79,8 @@ Paths under `SepAlg/` are in `sep-alg`; under `RGAlgebra/`, `Obs/` and `RGAlgebr
   set-based version only.
 - Data refinement and separation logic do not meet yet: couplings are relations on states, not
   assertions.
+- S11's inserting writers are given only as a rely: no insertion is proved to keep to it. The
+  searches are partial correctness, as a writer may hold a lock forever.
 - A method's contract (S5) is used at a call through the contract as a program and the
   monotonicity of `bind`, not as a registered specification.
 - Talking to the outside world (S7) is a shallow embedding of the `IO` monad's semantics: proofs
