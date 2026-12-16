@@ -45,6 +45,10 @@ The programs are written for any state with a lens onto the real state, and run 
 state alone as `coarse (wholeLens Tree) k` and `fine (wholeLens Tree) k`. The ghost set is erased
 by a theorem: the real program, run on the proofs' state with its own steps keeping the ghost
 set, refines the program the proofs are about, so it answers alike (`coarse_real`, `fine_real`).
+Pushing forward onto the real state then hides the ghost set from the statement too
+(`coarse_tree`, `fine_tree`). Among writers keeping to the discipline, what is seen of the
+real program is a specification over the real state alone: the searcher's steps are guarantee
+steps seen on the real state, and its answer holds of the real tree at the end (`TreeAnswer`).
 
 Reading the statements: `Comp.RGPTriple r g P m Q` says that from a state in `P`, under rely `r`,
 `m` keeps to guarantee `g`, and if it ends with result `b`, it ends in `Q b` (S10).
@@ -1015,9 +1019,106 @@ theorem fine_real (k : ℕ) (G : Set ℕ) :
       (Comp.map (onSt K) (fine (wholeLens Tree) k)) fun r => {s | Answer k G r s} :=
   (fine_answer k G).of_le (map_fine_le k)
 
+/-! ### The ghost hidden
+
+The answers above are stated on the proofs' state. Pushing forward along `St.real` hides the
+ghost set from the statement as well (`RGAlgebra.blockCE`). The real program is run on the proofs'
+state, its steps keeping the ghost set. It starts where the triple's precondition holds for some
+ghost set. Beside it run writers whose steps keep to the rely, the ghost set changing with them,
+as a demand rather than an assumption. What is seen of the real state is then the
+specification over the real state alone (`realSpec`): each step of the searcher is a guarantee
+step seen on the real state, and its answer holds of the real tree at the end (`TreeAnswer`),
+beside writers whose steps are rely steps seen on the real state. The ghost set appears only in
+describing the writers, because their discipline is about history. -/
+
+instance : Nonempty Tree := ⟨⟨fun _ => none, fun _ => none, none⟩⟩
+
+instance : Nonempty St := ⟨⟨Classical.arbitrary Tree, ∅⟩⟩
+
+theorem real_surjective : Function.Surjective St.real := fun t => ⟨⟨t, ∅⟩, rfl⟩
+
+variable (K) in
+/-- A specification over the real state alone: each step is one of `g` seen on the real state,
+and on returning `b` the search ends in `T b`. -/
+noncomputable def realSpec (g : Set (St × St)) (T : Bool → Set Tree) : Comp (K Tree) Bool :=
+  Comp.spec fun b => guar (Presheaf.relImg St.real g) ⋒ pspec {x | x.2 ∈ T b}
+
+omit [∀ σ, GuarSeq (K σ) σ] in
+/-- **Hiding the ghost set.** A triple over the proofs' state, whose postcondition is a condition
+on the real state, makes the real program, ghost set hidden, beside writers keeping to the rely,
+refine the specification over the real state alone. -/
+theorem hide_ghost {R G : Set (St × St)} {P : Set St} {m : Comp (K St) Bool}
+    {Q : Bool → Set St} {T : Bool → Set Tree} (h : Comp.RGPTriple R G P m Q)
+    (hQ : ∀ b, Q b ⊆ St.real ⁻¹' T b) :
+    ImplementsCE realLens R P m (wholeLens Tree) (Presheaf.relImg St.real R) Set.univ
+      (realSpec K G T) := by
+  refine ImplementsCE.of_pull St.real rfl fun b => ?_
+  have hret : (τ P : K St) ⨾ m.ret b ≤ rgp R G {x | x.2 ∈ Q b} := by
+    have h' := (Comp.le_def.mp h).2 b
+    refine h'.trans (sup_le le_rfl (iSup_le fun b' => ?_))
+    exact (seq_mono_left ((conj_mono le_rfl (pspec_le_chaos _)).trans (conj_chaos _).le) _).trans
+      (rgSpec_seq_bot_le_rgp _)
+  have hpost : {x : St × St | x.2 ∈ Q b} ⊆ relPre St.real {y | y.2 ∈ T b} :=
+    fun x hx => hQ b hx
+  have hpullEnv : ∀ E : Set (Tree × Tree),
+      Presheaf.pull St.real (envOf K E) = envOf K (relPre St.real E) := fun E => by
+    rw [envOf, envOf, Presheaf.pull_iter, Presheaf.pull_atom]
+    rfl
+  calc (τ P : K St) ⨾ (m.ret b ⋒ envOf K R)
+      ≤ (τ P ⨾ m.ret b) ⋒ envOf K R :=
+        (test_seq_conj_le _ _ _).trans
+          (conj_mono le_rfl ((seq_mono_left (test_le_nil _) _).trans (nil_seq _).le))
+    _ ≤ (rgSpec R G ⋒ pspec {x | x.2 ∈ Q b}) ⋒ envOf K R := conj_mono hret le_rfl
+    _ = (rgSpec R G ⋒ envOf K R) ⋒ (pspec {x | x.2 ∈ Q b} ⋒ envOf K R) := by
+        conv_lhs => rw [← conj_idem (envOf K R)]
+        ac_rfl
+    _ ≤ guar G ⋒ pspec {x | x.2 ∈ Q b} ⋒ envOf K R := by
+        rw [← conj_assoc]
+        exact conj_mono (conj_mono (rgSpec_conj_iter_le (by simp) (by simp)) le_rfl) le_rfl
+    _ ≤ guar (relPre St.real (Presheaf.relImg St.real G)) ⋒
+          pspec (relPre St.real {y | y.2 ∈ T b}) ⋒
+          envOf K (relPre St.real (Presheaf.relImg St.real R)) :=
+        conj_mono (conj_mono (guar_mono (Presheaf.subset_relPre_relImg _ _)) (pspec_mono hpost))
+          (envOf_mono (Presheaf.subset_relPre_relImg _ _))
+    _ = Presheaf.pull St.real ((guar (Presheaf.relImg St.real G) ⋒ pspec {y | y.2 ∈ T b}) ⋒
+          envOf K (Presheaf.relImg St.real R)) := by
+        rw [Presheaf.pull_conj _ real_surjective, Presheaf.pull_conj _ real_surjective,
+          Presheaf.pull_guar, Presheaf.pull_pspec, hpullEnv]
+    _ ≤ Presheaf.pull St.real
+          (τ Set.univ ⨾ ((realSpec K G T).ret b ⋒ envOf K (Presheaf.relImg St.real R))) := by
+        refine (Presheaf.pull St.real).map_mono ?_
+        rw [show (τ Set.univ : K Tree) = nil from SeqTests.test_top, nil_seq, realSpec,
+          Comp.spec_ret]
+        exact conj_mono le_sup_left le_rfl
+
+/-- The answer seen on the real state alone: yes only if the key is in the tree at the end, no
+only if it was not among the keys `G` finished at the start. -/
+def TreeAnswer (k : ℕ) (G : Set ℕ) (r : Bool) : Set Tree :=
+  {t | (r = true → k ∈ keys t.slot) ∧ (r = false → k ∉ G)}
+
+/-- **The coarse-grained search, ghost hidden.** The real program, over the slots and locks, beside
+writers keeping to the coarse-grained discipline, answers rightly of the real tree. -/
+theorem coarse_tree (k : ℕ) (G : Set ℕ) :
+    ImplementsCE realLens RelyC {s | InvC s ∧ s.real.glock ≠ some .me ∧ G ⊆ s.ghost}
+      (Comp.map (onSt K) (coarse (wholeLens Tree) k)) (wholeLens Tree)
+      (Presheaf.relImg St.real RelyC) Set.univ (realSpec K GuarC (TreeAnswer k G)) :=
+  hide_ghost ((coarse_rg k G).of_le (map_coarse_le k)) fun _ _ hs =>
+    ⟨fun hr => hs.1.1.complete k (hs.2.2.1 hr), hs.2.2.2⟩
+
+/-- **The fine-grained search, ghost hidden.** -/
+theorem fine_tree (k : ℕ) (G : Set ℕ) :
+    ImplementsCE realLens RelyF {s | InvF s ∧ HoldsNone s ∧ G ⊆ s.ghost}
+      (Comp.map (onSt K) (fine (wholeLens Tree) k)) (wholeLens Tree)
+      (Presheaf.relImg St.real RelyF) Set.univ (realSpec K GuarF (TreeAnswer k G)) :=
+  hide_ghost ((fine_rg k G).of_le (map_fine_le k)) fun _ _ hs =>
+    ⟨fun hr => hs.1.1.complete k (hs.2.2.1 hr), hs.2.2.2⟩
+
 /-- In the model of runs. -/
 example (k : ℕ) (G : Set ℕ) :=
   coarse_real (K := fun σ => Obs.Cmd (Obs.Flagged.fails (Obs.Runs σ Obs.Agent))) k G
+
+example (k : ℕ) (G : Set ℕ) :=
+  fine_tree (K := fun σ => Obs.Cmd (Obs.Flagged.fails (Obs.Runs σ Obs.Agent))) k G
 
 end Real
 
