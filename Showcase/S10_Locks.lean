@@ -32,6 +32,8 @@ The two styles:
    with no interference keeps to the protocol, given that it touches only the counters. This is
    concurrent separation logic's rule for a critical section, here a lemma: a triple run inside
    a set of states needs its rely and guarantee only from there (`Comp.RGPTriple.restrict`).
+   `rg_vcgen` applies the same rule itself, calling the section by its specification from the
+   phase where the lock is held (`worker_sl_vcgen`).
 
 How the two relate, in the one algebra, is the last section: the same statement proved twice,
 ownership as a rely and guarantee that do not change over time, and a lock's phases as where
@@ -199,7 +201,7 @@ variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set Shared)] [SyncSteps 
 abbrev Counters : Set (Shared × Shared) := lensMoves xL anyMove ∪ lensMoves yL anyMove
 
 /-- The critical section, by ownership, as if alone. -/
-theorem bumpBoth_sl (a : ℕ) :
+@[rg_spec] theorem bumpBoth_sl (a : ℕ) :
     ∀ R, Comp.RGTriple (Set.diagonal Shared) Counters (embed ((xL ↦ₐ a) * (yL ↦ₐ a) * R))
       (bumpBoth : Comp C Unit) fun _ => embed ((xL ↦ₐ (a + 1)) * (yL ↦ₐ (a + 1)) * R) := by
   unfold bumpBoth
@@ -300,6 +302,32 @@ theorem worker_sl (w : Who) :
       (worker w : Comp C Unit) fun _ => {s | Inv s ∧ s.lock ≠ some w} :=
   (acquire_rg w).bind fun _ => (critical w bumpBoth bumpBoth_sl).bind fun _ => release_rg w
 
+/-! ### The same, in one `rg_vcgen` call
+
+`rg_vcgen` takes the critical section by its separation-logic specification (`bumpBoth_sl`,
+registered). Its rely, no interference, and its guarantee, the counters, fit the protocol only
+where `w` holds the lock, so the call is made from that phase: a set its rely and guarantee keep,
+here given as a hypothesis (`held_stable`). `rg_vcgen` then asks that the lock be held before the
+call, and that the rely and guarantee fit on steps from there (`held_rely`, `held_guar`): the
+lock rule, applied by the tactic. The call's frame is `⊤`; the phase carries the lock across it. -/
+
+/-- The thread in one `rg_vcgen` call, the critical section by its specification. -/
+theorem worker_sl_vcgen (w : Who) :
+    Comp.RGPTriple (LockRely w) (LockGuar w) {s | Inv s ∧ s.lock ≠ some w}
+      (worker w : Comp C Unit) fun _ => {s | Inv s ∧ s.lock ≠ some w} := by
+  have := held_stable w
+  unfold worker acquire tryLock release
+  rg_vcgen [fun _ _ => rgp (LockRely w) (LockGuar w)
+    {p | Inv p.1 ∧ p.1.lock ≠ some w → p.2.lock = some w ∧ p.2.x = p.2.y}]
+  case rely => exact held_rely w
+  case guar => exact held_guar w
+  case vc =>
+    refine fun s hs y hy => ⟨?_, y.x, ⊤, ?_⟩
+    all_goals try simp only [Held, embed_sep_top, embed_pt_sep xL_yL_independent,
+      Set.mem_ofPred_eq]
+    all_goals protocol
+  all_goals protocol
+
 end SepLogic
 
 /-! ## 3. How the two relate
@@ -342,6 +370,8 @@ abbrev WorkerSpec (C : Type*) [RelyGuaranteeAlgebra C] [Tests C (Set Shared)]
 example (w : Who) : WorkerSpec C w := worker_rg w
 
 example (w : Who) : WorkerSpec C w := worker_sl w
+
+example (w : Who) : WorkerSpec C w := worker_sl_vcgen w
 
 /-- The critical section's separation-logic specification at the frame `⊤`: a plain triple. -/
 example (a : ℕ) :
