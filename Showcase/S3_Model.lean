@@ -6,7 +6,7 @@ import Obs
 ## The problem
 
 The algebra of S2 is large. The classes the rest of the development uses, S2's algebra and the maps
-between state types used by data refinement (S6), ask for **74 laws**, beyond those of a completely
+between state types used by data refinement (S6), ask for **67 laws**, beyond those of a completely
 distributive lattice (each a field of a class that is a proposition; counted below, by `lawCount`):
 
 | class | laws |
@@ -14,8 +14,7 @@ distributive lattice (each a field of a class that is a proposition; counted bel
 | `SeqAlgebra`, `RelyGuaranteeAlgebra` | 20 |
 | `SeqTests`, `Tests` | 5 |
 | `Steps`, `SyncSteps`, `AtomicSteps`, `InfiniteSync` | 27 |
-| `StateMaps` (along surjective maps of states, used by data refinement) | 15 |
-| `SubsetMaps` (along inclusions of subsets) | 7 |
+| `Presheaf` (along maps of states, used by data refinement and state invariants) | 15 |
 
 Checking these directly for a semantics, say traces, means one long proof per law, each
 re-deriving the same facts about traces, and redoing all of it for the next semantics (with
@@ -46,12 +45,12 @@ Start from something much simpler, and lift.
 5. **Steps** come from observations that are a unit or a step followed by an observation
    (`StepObs`), and infinite runs from their finite prefixes (`CompleteSteps`).
 6. **Maps between state types** are pulling back and pushing forward along maps of observations,
-   so `StateMaps` and `SubsetMaps` come from the same functoriality.
+   so `Presheaf` comes from the same functoriality.
 
 ## The result
 
 Every law is proved once, generically, from properties of the observations. A semantics
-provides **26 laws** instead of 74, each a simple fact about its observations:
+provides **26 laws** instead of 67, each a simple fact about its observations:
 
 | class | laws | what it says |
 | --- | --- | --- |
@@ -85,11 +84,11 @@ def lawCount (n : Name) : MetaM Nat := do
     return if ← forallTelescopeReducing ty fun _ b => isProp b then k + 1 else k
 
 open Lean in
-/-- info: [20, 5, 27, 15, 7, 74] -/
+/-- info: [20, 5, 27, 15, 67] -/
 #guard_msgs in
 #eval show MetaM (List Nat) from do
   let groups := [[``SeqAlgebra, ``RelyGuaranteeAlgebra], [``SeqTests, ``Tests],
-    [``Steps, ``SyncSteps, ``AtomicSteps, ``InfiniteSync], [``StateMaps], [``SubsetMaps]]
+    [``Steps, ``SyncSteps, ``AtomicSteps, ``InfiniteSync], [``Presheaf]]
   let ks ← groups.mapM fun g => g.foldlM (fun k n => return k + (← lawCount n)) 0
   return ks ++ [ks.sum]
 
@@ -135,9 +134,7 @@ noncomputable example : RelyGuaranteeAlgebra (Cmd (Flagged.fails (Runs S Agent))
 
 noncomputable example : SyncSteps (Cmd (Flagged.fails (Runs S Agent))) S := inferInstance
 
-noncomputable example : StateMaps (fun σ => Cmd (Flagged.fails (Runs σ Agent))) := inferInstance
-
-noncomputable example : SubsetMaps (fun σ => Cmd (Flagged.fails (Runs σ Agent))) := inferInstance
+noncomputable example : Presheaf (fun σ => Cmd (Flagged.fails (Runs σ Agent))) := inferInstance
 
 /-! ### A concrete run -/
 

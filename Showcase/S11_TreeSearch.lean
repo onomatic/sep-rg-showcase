@@ -951,7 +951,7 @@ proofs are about (`map_coarse_le`, `map_fine_le`). So the answers hold of them (
 own steps leave it alone, and it answers as the proofs say.
 
 This holds wherever commands over different states are related along maps of states
-(`StateMaps`) and a guarantee distributes over `⨾` (`GuarSeq`), as in the model of runs. The
+(`Presheaf`) and a guarantee distributes over `⨾` (`GuarSeq`), as in the model of runs. The
 proof carries the lift through each program, down to its steps (`comp_map_le`).
 -/
 
@@ -960,17 +960,15 @@ section Real
 universe u
 
 variable {K : Type → Type u} [∀ σ, RelyGuaranteeAlgebra (K σ)] [∀ σ, Tests (K σ) (Set σ)]
-  [∀ σ, SyncSteps (K σ) σ] [StateMaps K] [∀ σ, GuarSeq (K σ) σ]
+  [∀ σ, SyncSteps (K σ) σ] [Presheaf K] [∀ σ, GuarSeq (K σ) σ]
 
 /-- A step keeps the ghost set. -/
 def KeepGhost : Set (St × St) := {x | x.2.ghost = x.1.ghost}
 
-theorem real_surjective : Function.Surjective St.real := fun t => ⟨⟨t, ∅⟩, rfl⟩
-
 variable (K) in
 /-- Run a program over the real state on the proofs' state, each of its steps keeping the ghost
 set. -/
-noncomputable def onSt : SeqHom (K Tree) (K St) := keep St.real real_surjective KeepGhost
+noncomputable def onSt : SeqHom (K Tree) (K St) := keep St.real KeepGhost
 
 /-- A step that keeps the ghost set and no part of the real state changes nothing. -/
 theorem keepGhost_diag : KeepGhost ∩ relPre St.real (Set.diagonal Tree) ⊆ Set.diagonal St := by
@@ -985,7 +983,7 @@ part alike and keeps the ghost set. -/
 theorem map_atomic_le {β : Type} {f : Tree → β × Tree} {f' : St → β × St}
     (hf : ∀ s, f' s = ((f s.real).1, { s with real := (f s.real).2 })) :
     Comp.map (onSt K) (Comp.atomic f) ≤ Comp.atomic f' := by
-  refine map_keep_atomic_le _ _ _ keepGhost_diag fun x hx a h => ?_
+  refine map_keep_atomic_le _ _ keepGhost_diag fun x hx a h => ?_
   obtain ⟨⟨t, g⟩, ⟨t', g'⟩⟩ := x
   change g' = g at hx
   subst hx
