@@ -9,6 +9,7 @@ import Showcase.S8_ZeroPage
 import Showcase.S9_CodePointers
 import Showcase.S10_Locks
 import Showcase.S11_TreeSearch
+import Showcase.S11_TreeWriters
 
 /-!
 # What the examples rest on
@@ -35,6 +36,6 @@ elab "#check_showcase_axioms" : command => do
         ok := false
   if ok then logInfo m!"{n} declarations, using only propext, Classical.choice and Quot.sound"
 
-/-- info: 694 declarations, using only propext, Classical.choice and Quot.sound -/
+/-- info: 829 declarations, using only propext, Classical.choice and Quot.sound -/
 #guard_msgs in
 #check_showcase_axioms

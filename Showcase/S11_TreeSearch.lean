@@ -50,6 +50,9 @@ Pushing forward onto the real state then hides the ghost set from the statement 
 real program is a specification over the real state alone: the searcher's steps are guarantee
 steps seen on the real state, and its answer holds of the real tree at the end (`TreeAnswer`).
 
+The writers are programs too, many of them, each with its own name (`Showcase.S11_TreeWriters`):
+they keep to the rely, and the searcher beside them is a specification over the real state alone.
+
 Reading the statements: `Comp.RGPTriple r g P m Q` says that from a state in `P`, under rely `r`,
 `m` keeps to guarantee `g`, and if it ends with result `b`, it ends in `Q b` (S10).
 -/
@@ -215,10 +218,10 @@ end Spec
 
 /-! ## The real state, and the state of the proofs -/
 
-/-- Who holds a lock: the searcher, or another thread. -/
+/-- Who holds a lock: the searcher, or one of the writers, each with its own name. -/
 inductive Owner
   | me
-  | other
+  | writer (i : ℕ)
   deriving DecidableEq
 
 /-- The real state the threads share: a tree, with a lock for each slot and one for the whole
@@ -419,20 +422,25 @@ whenever the lock is free nothing is half written (`RelyC`). The searcher touche
 
 /-- The whole tree's lock's invariant: the finished keys a search tree, and nothing half written
 unless another thread holds the lock. -/
-def InvC (s : St) : Prop := Good s ∧ (s.real.glock ≠ some .other → AllValid s)
+def InvC (s : St) : Prop := Good s ∧ ((∀ i, s.real.glock ≠ some (.writer i)) → AllValid s)
 
-/-- What the coarse-grained searcher relies on. -/
-def RelyC : Set (St × St) :=
-  {x | (x.1.real.glock = some .me ↔ x.2.real.glock = some .me) ∧
-    (x.1.real.glock = some .me → x.2 = x.1) ∧
+/-- What a thread `o` relies on under the coarse-grained discipline: the others never take or
+release its hold on the lock, and while it holds the lock they do nothing. -/
+def RelyCo (o : Owner) : Set (St × St) :=
+  {x | (x.1.real.glock = some o ↔ x.2.real.glock = some o) ∧
+    (x.1.real.glock = some o → x.2 = x.1) ∧
     x.1.ghost ⊆ x.2.ghost ∧ (∀ q, Settled x.1 q → x.2.real.slot q = x.1.real.slot q) ∧
     (InvC x.1 → InvC x.2)}
+
+/-- What the coarse-grained searcher relies on. -/
+def RelyC : Set (St × St) := RelyCo .me
 
 /-- What the coarse-grained searcher guarantees: it changes only the whole tree's lock, never
 another thread's hold on it, and keeps the invariant. -/
 def GuarC : Set (St × St) :=
   {x | x.2.real.slot = x.1.real.slot ∧ x.2.real.lock = x.1.real.lock ∧ x.2.ghost = x.1.ghost ∧
-    (x.1.real.glock = some .other ↔ x.2.real.glock = some .other) ∧ (InvC x.1 → InvC x.2)}
+    (∀ i, x.1.real.glock = some (.writer i) ↔ x.2.real.glock = some (.writer i)) ∧
+    (InvC x.1 → InvC x.2)}
 
 instance : SetRel.IsRefl RelyC :=
   ⟨fun _ => ⟨Iff.rfl, fun _ => rfl, subset_rfl, fun _ _ => rfl, id⟩⟩
@@ -442,7 +450,7 @@ instance : SetRel.IsTrans RelyC :=
     ⟨l₁.trans l₂, fun h => (e₂ (l₁.mp h)).trans (e₁ h), g₁.trans g₂,
       fun q hq => (s₂ q (settled_of_mono g₁ (s₁ q hq) hq)).trans (s₁ q hq), fun h => i₂ (i₁ h)⟩⟩
 
-instance : SetRel.IsRefl GuarC := ⟨fun _ => ⟨rfl, rfl, rfl, Iff.rfl, id⟩⟩
+instance : SetRel.IsRefl GuarC := ⟨fun _ => ⟨rfl, rfl, rfl, fun _ => Iff.rfl, id⟩⟩
 
 /-- Under the coarse rely, the invariant, not holding the lock, and the keys finished are kept. -/
 theorem relyC_pre {s y : St} {G : Set ℕ} (h : (s, y) ∈ RelyC)
@@ -512,7 +520,7 @@ theorem lockG_rg (G : Set ℕ) :
         refine ⟨rfl, rfl, rfl, by simp [hn], fun ⟨hg, hv⟩ =>
           ⟨hg.congr rfl rfl, fun _ => hv (by rw [hn]; simp)⟩⟩
       · simp only [hn, ite_false]
-        exact ⟨rfl, rfl, rfl, Iff.rfl, id⟩
+        exact ⟨rfl, rfl, rfl, fun _ => Iff.rfl, id⟩
   case vc =>
     intro s hs y ⟨_, hc⟩
     exact hc hs
@@ -538,7 +546,7 @@ theorem naive_locked (k : ℕ) (G : Set ℕ) :
         obtain ⟨a, b⟩ := x
         change a = b at hx
         subst hx
-        exact ⟨rfl, rfl, rfl, Iff.rfl, id⟩)
+        exact ⟨rfl, rfl, rfl, fun _ => Iff.rfl, id⟩)
   refine Comp.STriple.conseq ?_ (fun _ => le_rfl) (rgp_post h ?_)
   · intro s hs
     exact ⟨(ordered_of_valid hs.1 hs.2.1).1, hs⟩
@@ -603,20 +611,25 @@ in a slot whose lock they do not hold (`RelyF`). The searcher touches only its o
 /-- The slots' locks' invariant: the finished keys a search tree, and nothing half written in a
 slot another thread does not hold. -/
 def InvF (s : St) : Prop :=
-  Good s ∧ ∀ q, s.real.lock q ≠ some .other → s.real.slot q = none ∨ Settled s q
+  Good s ∧ ∀ q, (∀ i, s.real.lock q ≠ some (.writer i)) → s.real.slot q = none ∨ Settled s q
 
-/-- What the fine-grained searcher relies on. -/
-def RelyF : Set (St × St) :=
-  {x | (∀ q, x.1.real.lock q = some .me ↔ x.2.real.lock q = some .me) ∧
-    (∀ q, x.1.real.lock q = some .me → x.2.real.slot q = x.1.real.slot q) ∧
+/-- What a thread `o` relies on under the fine-grained discipline: the others never take or
+release its locks, nor change a slot it holds. -/
+def RelyFo (o : Owner) : Set (St × St) :=
+  {x | (∀ q, x.1.real.lock q = some o ↔ x.2.real.lock q = some o) ∧
+    (∀ q, x.1.real.lock q = some o → x.2.real.slot q = x.1.real.slot q) ∧
     x.1.ghost ⊆ x.2.ghost ∧ (∀ q, Settled x.1 q → x.2.real.slot q = x.1.real.slot q) ∧
     (InvF x.1 → InvF x.2)}
+
+/-- What the fine-grained searcher relies on. -/
+def RelyF : Set (St × St) := RelyFo .me
 
 /-- What the fine-grained searcher guarantees: it changes only locks, never another thread's
 hold on one, and keeps the invariant. -/
 def GuarF : Set (St × St) :=
   {x | x.2.real.slot = x.1.real.slot ∧ x.2.ghost = x.1.ghost ∧ x.2.real.glock = x.1.real.glock ∧
-    (∀ q, x.1.real.lock q = some .other ↔ x.2.real.lock q = some .other) ∧ (InvF x.1 → InvF x.2)}
+    (∀ q i, x.1.real.lock q = some (.writer i) ↔ x.2.real.lock q = some (.writer i)) ∧
+    (InvF x.1 → InvF x.2)}
 
 instance : SetRel.IsRefl RelyF :=
   ⟨fun _ => ⟨fun _ => Iff.rfl, fun _ _ => rfl, subset_rfl, fun _ _ => rfl, id⟩⟩
@@ -627,7 +640,7 @@ instance : SetRel.IsTrans RelyF :=
       g₁.trans g₂, fun q hq => (s₂ q (settled_of_mono g₁ (s₁ q hq) hq)).trans (s₁ q hq),
       fun h => i₂ (i₁ h)⟩⟩
 
-instance : SetRel.IsRefl GuarF := ⟨fun _ => ⟨rfl, rfl, rfl, fun _ => Iff.rfl, id⟩⟩
+instance : SetRel.IsRefl GuarF := ⟨fun _ => ⟨rfl, rfl, rfl, fun _ _ => Iff.rfl, id⟩⟩
 
 section FineProgram
 
@@ -706,7 +719,7 @@ theorem unlock_guar (p : Path) (s : St) :
       { s.real with lock := Function.update s.real.lock p none } else s.real }) ∈ GuarF := by
   by_cases h : s.real.lock p = some .me
   · simp only [h, ite_true]
-    refine ⟨rfl, rfl, rfl, fun q => ?_, fun ⟨hg, hv⟩ => ⟨hg.congr rfl rfl, fun q hq => ?_⟩⟩
+    refine ⟨rfl, rfl, rfl, fun q _ => ?_, fun ⟨hg, hv⟩ => ⟨hg.congr rfl rfl, fun q hq => ?_⟩⟩
     · by_cases hq : q = p
       · subst hq
         simp [h]
@@ -716,7 +729,7 @@ theorem unlock_guar (p : Path) (s : St) :
         exact hv q (by rw [h]; simp)
       · exact hv q (by simpa [Function.update_of_ne hqp] using hq)
   · simp only [h, ite_false]
-    exact ⟨rfl, rfl, rfl, fun _ => Iff.rfl, id⟩
+    exact ⟨rfl, rfl, rfl, fun _ _ => Iff.rfl, id⟩
 
 /-- Where the search ends: the invariant, no lock held, and the answer. -/
 def PostF (k : ℕ) (G : Set ℕ) (r : Bool) (s : St) : Prop :=
@@ -746,7 +759,7 @@ theorem tryLock_guar (c : Path) (s : St) :
       else (false, s.real)).2 }) ∈ GuarF := by
   by_cases h : s.real.lock c = none
   · simp only [h, ite_true]
-    refine ⟨rfl, rfl, rfl, fun q => ?_, fun ⟨hg, hv⟩ => ⟨hg.congr rfl rfl, fun q hq => ?_⟩⟩
+    refine ⟨rfl, rfl, rfl, fun q _ => ?_, fun ⟨hg, hv⟩ => ⟨hg.congr rfl rfl, fun q hq => ?_⟩⟩
     · by_cases hq : q = c
       · subst hq
         simp [h]
@@ -756,7 +769,7 @@ theorem tryLock_guar (c : Path) (s : St) :
         exact hv q (by rw [h]; simp)
       · exact hv q (by simpa [Function.update_of_ne hqc] using hq)
   · simp only [h, ite_false]
-    exact ⟨rfl, rfl, rfl, fun _ => Iff.rfl, id⟩
+    exact ⟨rfl, rfl, rfl, fun _ _ => Iff.rfl, id⟩
 
 section Fine
 
@@ -769,7 +782,7 @@ theorem handOverHand_rg (k : ℕ) (G : Set ℕ) :
   rg_vcgen [fun b c => rgp RelyF GuarF {x | PreF k G b.1 x.1 ∧ b.2 = false → PostF k G c.2 x.2}]
   case step =>
     intro s
-    refine ⟨fun a y hy => ?_, fun _ _ => ⟨rfl, rfl, rfl, fun _ => Iff.rfl, id⟩⟩
+    refine ⟨fun a y hy => ?_, fun _ _ => ⟨rfl, rfl, rfl, fun _ _ => Iff.rfl, id⟩⟩
     obtain ⟨n, hsn, ha, hny⟩ := mem_atomic_rel (f := fun s : St => (s.real.slot b.1, s)) hy.2
     simp only at ha hny
     -- Releasing the slot held, then nothing more: the end.
@@ -1040,15 +1053,15 @@ theorem real_surjective : Function.Surjective St.real := fun t => ⟨⟨t, ∅�
 variable (K) in
 /-- A specification over the real state alone: each step is one of `g` seen on the real state,
 and on returning `b` the search ends in `T b`. -/
-noncomputable def realSpec (g : Set (St × St)) (T : Bool → Set Tree) : Comp (K Tree) Bool :=
+noncomputable def realSpec {β : Type} (g : Set (St × St)) (T : β → Set Tree) : Comp (K Tree) β :=
   Comp.spec fun b => guar (Presheaf.relImg St.real g) ⋒ pspec {x | x.2 ∈ T b}
 
 omit [∀ σ, GuarSeq (K σ) σ] in
 /-- **Hiding the ghost set.** A triple over the proofs' state, whose postcondition is a condition
 on the real state, makes the real program, ghost set hidden, beside writers keeping to the rely,
 refine the specification over the real state alone. -/
-theorem hide_ghost {R G : Set (St × St)} {P : Set St} {m : Comp (K St) Bool}
-    {Q : Bool → Set St} {T : Bool → Set Tree} (h : Comp.RGPTriple R G P m Q)
+theorem hide_ghost {β : Type} {R G : Set (St × St)} {P : Set St} {m : Comp (K St) β}
+    {Q : β → Set St} {T : β → Set Tree} (h : Comp.RGPTriple R G P m Q)
     (hQ : ∀ b, Q b ⊆ St.real ⁻¹' T b) :
     ImplementsCE realLens R P m (wholeLens Tree) (Presheaf.relImg St.real R) Set.univ
       (realSpec K G T) := by

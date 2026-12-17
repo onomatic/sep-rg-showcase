@@ -9,4 +9,5 @@ import Showcase.S8_ZeroPage
 import Showcase.S9_CodePointers
 import Showcase.S10_Locks
 import Showcase.S11_TreeSearch
+import Showcase.S11_TreeWriters
 import Showcase.Axioms
