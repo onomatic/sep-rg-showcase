@@ -18,6 +18,10 @@ is proved, not part of what is proved.
 2. **A truly relational coupling**, a function in neither direction: the block-level rule
    `Implements.of_rgt` reduces the refinement to conditions on the coupling, the proof giving
    an abstract state coupled to each concrete one.
+3. **A forward simulation, program against program, with assertions**: sequence numbers
+   implement an append-only log. The coupling relates one count to many logs, so a concrete
+   step is matched by the abstract step the simulation chooses, and the abstract program need
+   abort only where the concrete one does.
 -/
 
 namespace Showcase.DataRefinement
@@ -197,5 +201,108 @@ theorem parity_implements :
       ⟨(h₁ : c'.n = c.n + 1), (h₂ : c'.out = c'.n % 2)⟩
     change a'.m % 2 = (a.m + 1) % 2 ∧ a'.out = a'.m % 2
     omega
+
+/-! ## 3. Sequence numbers implement an append-only log
+
+The abstract service keeps a log and, on each request, appends an entry and publishes the log's
+length; it refuses (aborts) once the log is full. The concrete one keeps only a counter, bumps
+it and publishes it, with the same check. The coupling, the count is the log's length, relates
+one counter to many logs, so there is no retrieve function from concrete to abstract states.
+
+Coupled refinement step by step (`CoupledRef`) would ask every coupled abstract move to be an
+append, and a move from one log to another of the next length need not be. A forward simulation
+chooses the move (`G`): the abstract state appends an entry. Only the runs so chosen are compared
+(`CoupledRefS`), the check by the check, failing together (`CoupledRefS.assert_le`), and the
+step by the step. With the concrete program split into what it does without aborting and where
+it aborts (`AbortSplit`), that gives the refinement of the blocks
+(`Implements.of_coupledRefS`). -/
+
+section SequenceNumbers
+
+variable [∀ σ, Subsystems (K σ) σ]
+
+structure SeqC where
+  n : ℕ
+  out : ℕ
+
+structure LogA where
+  log : List ℕ
+  out : ℕ
+
+instance : Nonempty SeqC := ⟨⟨0, 0⟩⟩
+instance : Nonempty LogA := ⟨⟨[], 0⟩⟩
+
+/-- What clients see: the published number. -/
+def outS : LawfulLens SeqC ℕ where
+  get s := s.out
+  set s v := { s with out := v }
+  get_set _ _ := rfl
+  set_get _ := rfl
+  set_set _ _ _ := rfl
+
+def outL : LawfulLens LogA ℕ where
+  get s := s.out
+  set s v := { s with out := v }
+  get_set _ _ := rfl
+  set_get _ := rfl
+  set_set _ _ _ := rfl
+
+/-- The coupling: the count is the log's length. -/
+def Len : Set (SeqC × LogA) := {x | x.1.n = x.2.log.length}
+
+/-- Concrete: bump the counter and publish it. -/
+def bump : Set (SeqC × SeqC) := {x | x.2.n = x.1.n + 1 ∧ x.2.out = x.2.n}
+
+/-- Abstract: append an entry and publish the length. -/
+def append : Set (LogA × LogA) := {x | (∃ e, x.2.log = x.1.log ++ [e]) ∧ x.2.out = x.2.log.length}
+
+/-- The simulation's moves: the abstract state appends an entry. -/
+def appends : Set ((SeqC × LogA) × (SeqC × LogA)) := {p | ∃ e, p.2.2.log = p.1.2.log ++ [e]}
+
+/-- Concrete service: while not full, bump. -/
+noncomputable def issueC (cap : ℕ) : K SeqC :=
+  iter (assert {s | s.n < cap} ⨾ atom bump Set.univ)
+
+/-- Abstract service: while not full, append. -/
+noncomputable def issueA (cap : ℕ) : K LogA :=
+  iter (assert {s | s.log.length < cap} ⨾ atom append Set.univ)
+
+theorem issue_implements (cap : ℕ) :
+    Implements outS {s | s.n = 0} (issueC cap : K SeqC) outL {s | s.log = []} (issueA cap) := by
+  refine Implements.of_coupledRefS outS outL Len appends (gD := bump) (fun _ _ _ h _ => h)
+    ?hinit ((AbortSplit.assert SeqC _).seq (AbortSplit.self _)).iter ?hn ?ha ?hsim ?h
+  -- Initially coupled: the empty log.
+  case hinit =>
+    rintro c (hc : c.n = 0)
+    exact ⟨⟨[], c.out⟩, rfl, hc, rfl⟩
+  -- Without aborting, and before aborting, the service only bumps.
+  case hn =>
+    rw [guar_eq_iter]
+    exact iter_mono (test_seq_le _ _)
+  case ha =>
+    rw [guar_eq_iter]
+    calc _ ≤ iter (atom bump Set.univ) ⨾ (nil : K SeqC) := by
+          refine seq_mono (iter_mono (test_seq_le _ _)) (sup_le (test_le_nil _) ?_)
+          exact (seq_mono_right _ bot_le).trans ((seq_nil _).le.trans (test_le_nil _))
+      _ = _ := seq_nil _
+  -- The simulation: each bump is matched by appending an entry.
+  case hsim =>
+    rintro c a c' (h : c.n = a.log.length) (ho : c.out = a.out) ⟨(h₁ : c'.n = c.n + 1), -⟩
+    refine ⟨⟨a.log ++ [0], c'.out⟩, ?_, rfl, 0, rfl⟩
+    change c'.n = (a.log ++ [0]).length
+    rw [List.length_append, List.length_singleton, h₁, h]
+  -- Program against program, along the simulation: the checks fail together, and a bump is an
+  -- append.
+  case h =>
+    refine ((CoupledRefS.assert_le ?_).seq
+      (CoupledRefS.atom (rc := Set.univ) (ra := Set.univ) ?_ fun _ _ => trivial)).iter
+    · rintro ⟨c, a⟩ ⟨(h : c.n = a.log.length), -⟩ (hl : a.log.length < cap)
+      change c.n < cap
+      omega
+    · rintro ⟨⟨c, a⟩, ⟨c', a'⟩⟩ ⟨⟨⟨h₁, h₂⟩, ⟨-, -⟩, ⟨(h' : c'.n = a'.log.length), (ho : c'.out = a'.out)⟩⟩,
+        e, he⟩
+      exact ⟨⟨e, he⟩, by rw [← ho, h₂, h']⟩
+
+end SequenceNumbers
 
 end Showcase.DataRefinement
