@@ -22,6 +22,7 @@ its own rather than one tied to its program logic, is set out in [`Iris.md`](Iri
 | `Showcase/S10_Locks.lean` | A spinlock and the two counters it keeps equal, in two styles. Rely-guarantee: the whole thread by `rg_vcgen`, each step checked against the lock protocol from the states it can be taken in (Jones's rule), so a guarantee can depend on who holds the lock. Separation logic: the critical section proved by ownership as if alone, put under the lock by concurrent separation logic's rule, here a lemma: a triple whose runs stay where the lock is held needs its rely and guarantee only from there; and the whole thread in one `rg_vcgen` call, which applies that rule itself, calling the section by its specification from the phase where the lock is held. How the two relate in the one algebra: the same statement proved both ways, ownership as a rely and guarantee that do not change over time, and a lock's phases as where they meet. Partial correctness: a thread may spin forever. |
 | `Showcase/S11_TreeSearch.lean` | A binary search tree searched while other threads insert keys into it. The specification is the naive sequential search on a plain tree, a key or nothing at each path: alone, on a binary search tree, it answers exactly whether the key is in it. Two lock-based refinements, written over the real state (the slots and their locks) and seeing it through a lens, so they cannot touch anything else. Their proofs add a ghost set of the keys whose insertion has finished, which no program reads or writes. Beside inserting writers, both answer yes only if the key is finished by the end, no only if it was not finished at the start. Coarse-grained: the naive search unchanged under one lock for the whole tree, the specification's proof reused by S10's rule for a critical section. Fine-grained: hand over hand with a lock per slot, by the invariant that the key, if finished at the start, lies below the slot held, while writers work elsewhere in the tree. The writers are a rely: they keep to the locks, only add keys, never move a finished one, and leave a key half written only where they hold the lock. The real programs, over the slots and locks alone, run on the proofs' state with their own steps keeping the ghost set, refine the ones proved, so they answer alike; pushed forward onto the real state, the ghost set is hidden from the statement too, and among writers keeping to the discipline each search answers rightly of the real tree. Partial correctness. |
 | `Showcase/S11_TreeWriters.lean` | The writers of S11 as programs: many writers, each with its own name, each inserting a key under either discipline (the whole tree's lock, or hand over hand), each keeping to what the searcher and the other writers rely on. A writer walks down as the naive search does, and writing the key at the empty slot where it lies keeps the finished keys a search tree. The searcher beside the writers is a closed system; with the ghost set hidden, it is a specification over the real tree alone: the search answers rightly, and every writer's key is in the tree at the end. |
+| `Showcase/S12_Spans.lean` | One shape for several operators: pull two commands back to the apex of a span, conjoin them weakly, push forward. Parallel composition is this over the labels of two threads, not a primitive, with its laws (associativity, the unit `skip`) theorems about relabelling, and over runs it is the model's `∥`. Weak conjunction is the identity span; separation of a pair of cells, one command on each; liberating a variable, septraction and coimplication by the unit of `⋒` over the span that forgets it. |
 | `Showcase/Axioms.lean` | What it all rests on: every declaration here uses only Lean's own axioms, `propext`, `Classical.choice` and `Quot.sound`, checked when the file builds. |
 
 ## Building
@@ -45,8 +46,9 @@ Paths under `SepAlg/` are in `sep-alg`; under `RGAlgebra/`, `Obs/` and `RGAlgebr
 - The model: `Obs/` (`Obs/Run.lean` for runs, `Obs/RGA.lean` for the instance).
 - Programs: `RGAlgebra/Comp.lean`, `RGAlgebra/RGInterp.lean`, `RGAlgebra/World.lean`.
 - Verification conditions: `RGAlgebra/RGVCGen.lean`.
-- Data refinement: `RGAlgebra/DataReif.lean`, `RGAlgebra/CoupledRef.lean`, and the design notes
-  in `docs/DataRefinement.md`.
+- Data refinement: `RGAlgebra/Presheaf/`, starting from `rg-algebra`'s `docs/Map.md`, which
+  says which theorem and tactic fit which situation; the design notes are in
+  `docs/DataRefinement.md`.
 
 ## Limits worth stating
 
@@ -68,8 +70,10 @@ Paths under `SepAlg/` are in `sep-alg`; under `RGAlgebra/`, `Obs/` and `RGAlgebr
   otherwise handled by explicit padding and by equality under a rely (`RelyClose`), not by a
   closure built into the model.
 - Thread-by-thread refinement (`CoupledRef`) quantifies over every abstract trajectory that stays
-  coupled, so it is exact for retrieve functions and ghost state, not relational couplings; those
-  are handled at the level of the whole block.
+  coupled, so it is exact for retrieve functions and ghost state. For a relational coupling, the
+  refinement along a forward simulation (`CoupledRefS`) compares only the runs the simulation
+  chooses (S6). Each thread's environment then includes its own steps of the simulation, a
+  coarser split than the other thread's steps alone.
 - There is no step-indexing. Code in the heap is verified through a set of codes fixed in advance
   (S9); a set the specification must define in terms of itself, as for semantic types of
   higher-order functions or propositions stored in the heap, is out of reach (`Iris.md`). This
