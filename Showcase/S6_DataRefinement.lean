@@ -22,7 +22,8 @@ is proved, not part of what is proved.
    implement an append-only log. The coupling relates one count to many logs, so a concrete
    step is matched by the abstract step the simulation chooses, and the abstract program need
    abort only where the concrete one does. Two issuers at once implement two appenders at
-   once, checks included, each refined on its own along the simulation.
+   once, checks included, each refined on its own along the simulation. `dr_vcgen sim` walks
+   the two programs in step; the user gives the start and the simulation.
 -/
 
 namespace Showcase.DataRefinement
@@ -111,18 +112,15 @@ def addFst (k : ℕ) : Set ((ℕ × ℕ) × (ℕ × ℕ)) := {x | x.2.1 = x.1.1 
 def addSnd (k : ℕ) : Set ((ℕ × ℕ) × (ℕ × ℕ)) := {x | x.2.2 = x.1.2 + k ∧ x.2.1 = x.1.1}
 
 theorem fst_loop :
-    CoupledRef Dbl (iter (atom (addFst 2) Set.univ) : K (ℕ × ℕ)) (iter (atom (addFst 1) Set.univ)) :=
-  (CoupledRef.atom (rc := Set.univ) (ra := Set.univ)
-    (fun x hx => by simp only [Set.mem_inter_iff, mem_relPre, relOn, Dbl, addFst,
-      Set.mem_ofPred_eq] at hx ⊢; omega)
-    (fun _ _ => trivial)).iter
+    CoupledRef Dbl (iter (atom (addFst 2) Set.univ) : K (ℕ × ℕ))
+      (iter (atom (addFst 1) Set.univ)) := by
+  -- Loop against loop, step against step: what is left is about numbers.
+  coupled_vcgen with simp only [Dbl, addFst, Set.mem_ofPred_eq] at *; omega
 
 theorem snd_loop :
-    CoupledRef Dbl (iter (atom (addSnd 2) Set.univ) : K (ℕ × ℕ)) (iter (atom (addSnd 1) Set.univ)) :=
-  (CoupledRef.atom (rc := Set.univ) (ra := Set.univ)
-    (fun x hx => by simp only [Set.mem_inter_iff, mem_relPre, relOn, Dbl, addSnd,
-      Set.mem_ofPred_eq] at hx ⊢; omega)
-    (fun _ _ => trivial)).iter
+    CoupledRef Dbl (iter (atom (addSnd 2) Set.univ) : K (ℕ × ℕ))
+      (iter (atom (addSnd 1) Set.univ)) := by
+  coupled_vcgen with simp only [Dbl, addSnd, Set.mem_ofPred_eq] at *; omega
 
 example :
     CoupledRef Dbl
@@ -216,7 +214,8 @@ chooses the move (`G`): the abstract state appends an entry. Only the runs so ch
 (`CoupledRefS`), the check by the check, failing together (`CoupledRefS.assert_le`), and the
 step by the step. With the concrete program split into what it does without aborting and where
 it aborts (`AbortSplit`), that gives the refinement of the blocks
-(`Implements.of_coupledRefS`). -/
+(`Implements.of_coupledRefS`). All of that is mechanical, and `dr_vcgen sim` does it; what is
+left is the coupling's start and the simulation's choice of abstract state. -/
 
 section SequenceNumbers
 
@@ -268,19 +267,6 @@ noncomputable def issueC (cap : ℕ) : K SeqC :=
 noncomputable def issueA (cap : ℕ) : K LogA :=
   iter (assert {s | s.log.length < cap} ⨾ atom append Set.univ)
 
-/-- Program against program, along the simulation, whatever the environment: the checks fail
-together, and a bump is an append. -/
-theorem issue_coupled (cap : ℕ) (E : Set ((SeqC × LogA) × (SeqC × LogA))) :
-    CoupledRefS (cplObs outS outL Len) appends E (issueC cap : K SeqC) (issueA cap) := by
-  refine ((CoupledRefS.assert_le ?_).seq
-    (CoupledRefS.atom (rc := Set.univ) (ra := Set.univ) ?_ fun _ _ => trivial)).iter
-  · rintro ⟨c, a⟩ ⟨(h : c.n = a.log.length), -⟩ (hl : a.log.length < cap)
-    change c.n < cap
-    omega
-  · rintro ⟨⟨c, a⟩, ⟨c', a'⟩⟩ ⟨⟨⟨h₁, h₂⟩, ⟨-, -⟩, ⟨(h' : c'.n = a'.log.length), (ho : c'.out = a'.out)⟩⟩,
-      e, he⟩
-    exact ⟨⟨e, he⟩, by rw [← ho, h₂, h']⟩
-
 /-- The simulation: each bump is matched by appending an entry. -/
 theorem bump_sim : ∀ c a c', (c, a) ∈ Len → outS.get c = outL.get a → (c, c') ∈ bump →
     ∃ a', (c', a') ∈ Len ∧ outS.get c' = outL.get a' ∧ ((c, a), (c', a')) ∈ appends := by
@@ -289,36 +275,18 @@ theorem bump_sim : ∀ c a c', (c, a) ∈ Len → outS.get c = outL.get a → (c
   change c'.n = (a.log ++ [0]).length
   rw [List.length_append, List.length_singleton, h₁, h]
 
+/-- **Sequence numbers implement the log.** `dr_vcgen sim` takes the coupling, the simulation's
+moves and the concrete program's steps. It walks the two programs in step, loop against loop,
+check against check and bump against append (`coupled_vcgen`), shows the service only bumps
+before it aborts (`guar_vcgen`), and closes what that leaves about states by `grind`. Left are
+the start and the simulation, where the abstract state is chosen. -/
 theorem issue_implements (cap : ℕ) :
     Implements outS {s | s.n = 0} (issueC cap : K SeqC) outL {s | s.log = []} (issueA cap) := by
-  refine Implements.of_coupledRefS outS outL Len appends (gD := bump) (fun _ _ _ h _ => h)
-    ?hinit ((AbortSplit.assert SeqC _).seq (AbortSplit.self _)).iter ?hn ?ha bump_sim
-    (issue_coupled cap _)
+  dr_vcgen sim Len using appends, bump with grind [Len, bump, append, appends, outS, outL]
   -- Initially coupled: the empty log.
-  case hinit =>
-    rintro c (hc : c.n = 0)
-    exact ⟨⟨[], c.out⟩, rfl, hc, rfl⟩
-  -- Without aborting, and before aborting, the service only bumps.
-  case hn =>
-    rw [guar_eq_iter]
-    exact iter_mono (test_seq_le _ _)
-  case ha =>
-    rw [guar_eq_iter]
-    calc _ ≤ iter (atom bump Set.univ) ⨾ (nil : K SeqC) := by
-          refine seq_mono (iter_mono (test_seq_le _ _)) (sup_le (test_le_nil _) ?_)
-          exact (seq_mono_right _ bot_le).trans ((seq_nil _).le.trans (test_le_nil _))
-      _ = _ := seq_nil _
-
-/-- So every step the service takes before it aborts is a bump. -/
-theorem issue_guar (cap : ℕ) : Guarantees bump (issueC cap : K SeqC) := by
-  refine .of_split ((AbortSplit.assert SeqC _).seq (AbortSplit.self _)).iter ?_ ?_
-  · rw [guar_eq_iter]
-    exact iter_mono (test_seq_le _ _)
-  · rw [guar_eq_iter]
-    calc _ ≤ iter (atom bump Set.univ) ⨾ (nil : K SeqC) := by
-          refine seq_mono (iter_mono (test_seq_le _ _)) (sup_le (test_le_nil _) ?_)
-          exact (seq_mono_right _ bot_le).trans ((seq_nil _).le.trans (test_le_nil _))
-      _ = _ := seq_nil _
+  case hinit => exact fun c (hc : c.n = 0) => ⟨⟨[], c.out⟩, rfl, hc, rfl⟩
+  -- Each bump is matched by appending an entry.
+  case hsim => exact bump_sim
 
 /-! ### Two issuers at once
 
@@ -337,7 +305,7 @@ For the block, the concrete program guarantees its steps are bumps before it abo
 (`Guarantees`), which `∥` keeps, rather than splitting where it aborts: where two threads abort
 is not split thread by thread. Where a program aborts at once is a set of states
 (`ImmediateAborts`, which runs satisfy), and that is what carries the aborts to the coupled
-runs. -/
+runs. The proof is the same as for one issuer: the tactic finds the span from the instances. -/
 
 open TwoThreadAlgebra in
 /-- **Two concurrent issuers implement two concurrent appenders**, the checks included: the
@@ -347,10 +315,9 @@ theorem issuers_implements (cap : ℕ) [∀ σ, ImmediateAborts (K σ)] {D : Typ
     [ParSpanLaws (K (SeqC × LogA)) (SeqC × LogA) D] :
     Implements outS {s | s.n = 0} (issueC cap ∥ issueC cap : K SeqC)
       outL {s | s.log = []} (issueA cap ∥ issueA cap) := by
-  have hg := issue_guar (K := K) cap
-  exact Implements.of_coupledRefS_guar outS outL Len appends (gD := bump) (fun _ _ _ h _ => h)
-    (fun c (hc : c.n = 0) => ⟨⟨[], c.out⟩, rfl, hc, rfl⟩) (hg.par hg) bump_sim
-    ((issue_coupled cap _).par (D := D) (issue_coupled cap _))
+  dr_vcgen sim Len using appends, bump with grind [Len, bump, append, appends, outS, outL]
+  case hinit => exact fun c (hc : c.n = 0) => ⟨⟨[], c.out⟩, rfl, hc, rfl⟩
+  case hsim => exact bump_sim
 
 end SequenceNumbers
 
