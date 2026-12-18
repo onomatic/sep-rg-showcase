@@ -4,18 +4,21 @@ import RGAlgebra
 # 13. A bounded buffer implements a queue, producer and consumer in parallel
 
 A producer and a consumer share a buffer: slots, a head and a tail, the items waiting between
-them. The producer enqueues its input while the buffer is not full; the consumer dequeues into
-its output once there is something to take, and until then it waits, having no step to take.
-Clients see only the input and output cells (the lenses `ioC`, `ioA`).
+them. Forever, the producer enqueues its input once the buffer is not full, and the consumer
+dequeues into its output once there is something to take; until then each waits, having no step
+to take. Clients see only the input and output cells (the lenses `ioC`, `ioA`). The threads are
+programs, Lean's `repeat` loops over `Comp`.
 
 The specification is the same pair of threads over a plain list: enqueue while shorter than the
-capacity, dequeue the head. The statement is `Implements`: whatever clients see of the buffer's
-pair of threads, from an empty buffer, they see of the queue's pair, from an empty queue. Nothing
-in it mentions how the two are related.
+capacity, dequeue the head. The statement is `Implements` of the two pairs' runs (`Comp.run`, the
+command a program is): whatever clients see of the buffer's pair of threads, from an empty
+buffer, they see of the queue's pair, from an empty queue. Nothing in it mentions how the two are
+related.
 
 The proof is one call, `dr_vcgen sim Win using Set.univ, enqC ∪ deqC`: the coupling is that the
 queue is the window between the head and the tail, and each thread's steps are among the
-enqueues and dequeues. The tactic splits the parallel composition thread by thread, steps
+enqueues and dequeues. The tactic reduces the programs to commands, a `repeat` loop to `iter`
+of its body (`Comp.run_forIn_unit`), splits the parallel composition thread by thread, steps
 through the loops, checks each thread's guarantee, and leaves what is about the data alone:
 
 * `full_iff`: the two programs' checks agree, as the window is as long as the queue;
@@ -86,17 +89,25 @@ def enqA : Set (BufA × BufA) := {x | x.2 = { x.1 with q := x.1.q ++ [x.1.io.1] 
 def deqA : Set (BufA × BufA) :=
   {x | ∃ v rest, x.1.q = v :: rest ∧ x.2 = { q := rest, io := (x.1.io.1, v) }}
 
-/-- The producer: while not full, enqueue. -/
-noncomputable def producerC (cap : ℕ) : K BufC :=
-  iter (assert {c | c.tl - c.hd < cap} ⨾ atom enqC Set.univ)
+/-- The producer: forever, once not full, enqueue. -/
+noncomputable def producerC (cap : ℕ) : Comp (K BufC) Unit := do
+  repeat
+    Comp.cmd (assert {c | c.tl - c.hd < cap})
+    Comp.cmd (atom enqC Set.univ)
 
-/-- The consumer: dequeue, when there is something. -/
-noncomputable def consumerC : K BufC := iter (atom deqC Set.univ)
+/-- The consumer: forever, dequeue, once there is something. -/
+noncomputable def consumerC : Comp (K BufC) Unit := do
+  repeat
+    Comp.cmd (atom deqC Set.univ)
 
-noncomputable def producerA (cap : ℕ) : K BufA :=
-  iter (assert {a | a.q.length < cap} ⨾ atom enqA Set.univ)
+noncomputable def producerA (cap : ℕ) : Comp (K BufA) Unit := do
+  repeat
+    Comp.cmd (assert {a | a.q.length < cap})
+    Comp.cmd (atom enqA Set.univ)
 
-noncomputable def consumerA : K BufA := iter (atom deqA Set.univ)
+noncomputable def consumerA : Comp (K BufA) Unit := do
+  repeat
+    Comp.cmd (atom deqA Set.univ)
 
 /-! ### The window -/
 
@@ -188,8 +199,8 @@ open TwoThreadAlgebra in
 theorem buffer_implements (cap : ℕ) [∀ σ, ImmediateAborts (K σ)] {D : Type}
     [TwoThreadAlgebra D (BufC × BufA)] [ParSpan (K (BufC × BufA)) (BufC × BufA) D]
     [ParSpanLaws (K (BufC × BufA)) (BufC × BufA) D] :
-    Implements ioC {c | c.hd = 0 ∧ c.tl = 0} (producerC cap ∥ consumerC : K BufC)
-      ioA {a | a.q = []} (producerA cap ∥ consumerA) := by
+    Implements ioC {c | c.hd = 0 ∧ c.tl = 0} (Comp.par (producerC cap) consumerC : Comp (K BufC) _).run
+      ioA {a | a.q = []} (Comp.par (producerA cap) consumerA : Comp (K BufA) _).run := by
   dr_vcgen sim Win using Set.univ, enqC ∪ deqC
   case hinit => exact buf_init
   case hsim => exact buf_sim
