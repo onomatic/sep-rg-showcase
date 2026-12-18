@@ -21,7 +21,8 @@ is proved, not part of what is proved.
 3. **A forward simulation, program against program, with assertions**: sequence numbers
    implement an append-only log. The coupling relates one count to many logs, so a concrete
    step is matched by the abstract step the simulation chooses, and the abstract program need
-   abort only where the concrete one does.
+   abort only where the concrete one does. Two issuers at once implement two appenders at
+   once, checks included, each refined on its own along the simulation.
 -/
 
 namespace Showcase.DataRefinement
@@ -267,10 +268,32 @@ noncomputable def issueC (cap : ℕ) : K SeqC :=
 noncomputable def issueA (cap : ℕ) : K LogA :=
   iter (assert {s | s.log.length < cap} ⨾ atom append Set.univ)
 
+/-- Program against program, along the simulation, whatever the environment: the checks fail
+together, and a bump is an append. -/
+theorem issue_coupled (cap : ℕ) (E : Set ((SeqC × LogA) × (SeqC × LogA))) :
+    CoupledRefS (cplObs outS outL Len) appends E (issueC cap : K SeqC) (issueA cap) := by
+  refine ((CoupledRefS.assert_le ?_).seq
+    (CoupledRefS.atom (rc := Set.univ) (ra := Set.univ) ?_ fun _ _ => trivial)).iter
+  · rintro ⟨c, a⟩ ⟨(h : c.n = a.log.length), -⟩ (hl : a.log.length < cap)
+    change c.n < cap
+    omega
+  · rintro ⟨⟨c, a⟩, ⟨c', a'⟩⟩ ⟨⟨⟨h₁, h₂⟩, ⟨-, -⟩, ⟨(h' : c'.n = a'.log.length), (ho : c'.out = a'.out)⟩⟩,
+      e, he⟩
+    exact ⟨⟨e, he⟩, by rw [← ho, h₂, h']⟩
+
+/-- The simulation: each bump is matched by appending an entry. -/
+theorem bump_sim : ∀ c a c', (c, a) ∈ Len → outS.get c = outL.get a → (c, c') ∈ bump →
+    ∃ a', (c', a') ∈ Len ∧ outS.get c' = outL.get a' ∧ ((c, a), (c', a')) ∈ appends := by
+  rintro c a c' (h : c.n = a.log.length) (ho : c.out = a.out) ⟨(h₁ : c'.n = c.n + 1), -⟩
+  refine ⟨⟨a.log ++ [0], c'.out⟩, ?_, rfl, 0, rfl⟩
+  change c'.n = (a.log ++ [0]).length
+  rw [List.length_append, List.length_singleton, h₁, h]
+
 theorem issue_implements (cap : ℕ) :
     Implements outS {s | s.n = 0} (issueC cap : K SeqC) outL {s | s.log = []} (issueA cap) := by
   refine Implements.of_coupledRefS outS outL Len appends (gD := bump) (fun _ _ _ h _ => h)
-    ?hinit ((AbortSplit.assert SeqC _).seq (AbortSplit.self _)).iter ?hn ?ha ?hsim ?h
+    ?hinit ((AbortSplit.assert SeqC _).seq (AbortSplit.self _)).iter ?hn ?ha bump_sim
+    (issue_coupled cap _)
   -- Initially coupled: the empty log.
   case hinit =>
     rintro c (hc : c.n = 0)
@@ -285,23 +308,49 @@ theorem issue_implements (cap : ℕ) :
           refine seq_mono (iter_mono (test_seq_le _ _)) (sup_le (test_le_nil _) ?_)
           exact (seq_mono_right _ bot_le).trans ((seq_nil _).le.trans (test_le_nil _))
       _ = _ := seq_nil _
-  -- The simulation: each bump is matched by appending an entry.
-  case hsim =>
-    rintro c a c' (h : c.n = a.log.length) (ho : c.out = a.out) ⟨(h₁ : c'.n = c.n + 1), -⟩
-    refine ⟨⟨a.log ++ [0], c'.out⟩, ?_, rfl, 0, rfl⟩
-    change c'.n = (a.log ++ [0]).length
-    rw [List.length_append, List.length_singleton, h₁, h]
-  -- Program against program, along the simulation: the checks fail together, and a bump is an
-  -- append.
-  case h =>
-    refine ((CoupledRefS.assert_le ?_).seq
-      (CoupledRefS.atom (rc := Set.univ) (ra := Set.univ) ?_ fun _ _ => trivial)).iter
-    · rintro ⟨c, a⟩ ⟨(h : c.n = a.log.length), -⟩ (hl : a.log.length < cap)
-      change c.n < cap
-      omega
-    · rintro ⟨⟨c, a⟩, ⟨c', a'⟩⟩ ⟨⟨⟨h₁, h₂⟩, ⟨-, -⟩, ⟨(h' : c'.n = a'.log.length), (ho : c'.out = a'.out)⟩⟩,
-        e, he⟩
-      exact ⟨⟨e, he⟩, by rw [← ho, h₂, h']⟩
+
+/-- So every step the service takes before it aborts is a bump. -/
+theorem issue_guar (cap : ℕ) : Guarantees bump (issueC cap : K SeqC) := by
+  refine .of_split ((AbortSplit.assert SeqC _).seq (AbortSplit.self _)).iter ?_ ?_
+  · rw [guar_eq_iter]
+    exact iter_mono (test_seq_le _ _)
+  · rw [guar_eq_iter]
+    calc _ ≤ iter (atom bump Set.univ) ⨾ (nil : K SeqC) := by
+          refine seq_mono (iter_mono (test_seq_le _ _)) (sup_le (test_le_nil _) ?_)
+          exact (seq_mono_right _ bot_le).trans ((seq_nil _).le.trans (test_le_nil _))
+      _ = _ := seq_nil _
+
+/-! ### Two issuers at once
+
+Two threads issue numbers from the one counter, each checking that it is not full and then
+bumping it, and the abstract threads append to the one log. The check and the bump are separate
+steps, so both threads may pass the check together and overshoot the capacity, concretely and
+abstractly alike; a thread finding the counter full aborts, and so does the abstract one.
+
+Each thread is refined on its own, along the simulation of the whole, with the other thread's
+appends among its environment's steps: coupled refinement by a simulation is a congruence for
+`∥` (`CoupledRefS.par`). That is not a rely-guarantee law: it holds where parallel composition
+is a span over two threads (`ParSpan`), as for runs (S3), and splits the simulation's steps
+between the threads.
+
+For the block, the concrete program guarantees its steps are bumps before it aborts
+(`Guarantees`), which `∥` keeps, rather than splitting where it aborts: where two threads abort
+is not split thread by thread. Where a program aborts at once is a set of states
+(`ImmediateAborts`, which runs satisfy), and that is what carries the aborts to the coupled
+runs. -/
+
+open TwoThreadAlgebra in
+/-- **Two concurrent issuers implement two concurrent appenders**, the checks included: the
+abstract threads abort exactly where the concrete ones do. -/
+theorem issuers_implements (cap : ℕ) [∀ σ, ImmediateAborts (K σ)] {D : Type}
+    [TwoThreadAlgebra D (SeqC × LogA)] [ParSpan (K (SeqC × LogA)) (SeqC × LogA) D]
+    [ParSpanLaws (K (SeqC × LogA)) (SeqC × LogA) D] :
+    Implements outS {s | s.n = 0} (issueC cap ∥ issueC cap : K SeqC)
+      outL {s | s.log = []} (issueA cap ∥ issueA cap) := by
+  have hg := issue_guar (K := K) cap
+  exact Implements.of_coupledRefS_guar outS outL Len appends (gD := bump) (fun _ _ _ h _ => h)
+    (fun c (hc : c.n = 0) => ⟨⟨[], c.out⟩, rfl, hc, rfl⟩) (hg.par hg) bump_sim
+    ((issue_coupled cap _).par (D := D) (issue_coupled cap _))
 
 end SequenceNumbers
 
