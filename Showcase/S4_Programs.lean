@@ -43,8 +43,10 @@ variable {α : Type} {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set α)] [Sy
 example (c d : C) : (do Comp.cmd c; Comp.cmd d : Comp C Unit) = Comp.cmd (c ⨾ d) :=
   Comp.cmd_bind_cmd c d
 
-/-- Running two programs in parallel is the parallel composition of their runs. -/
-example {β γ : Type} (m₁ : Comp C β) (m₂ : Comp C γ) : (Comp.par m₁ m₂).run = m₁.run ∥ m₂.run :=
+open Comp in
+/-- Running two programs in parallel is the parallel composition of their runs: `⟦m⟧` is the
+runs of `m` (`Comp.run`), and `m₁ ∥ m₂` is `Comp.par` with `Comp` open. -/
+example {β γ : Type} (m₁ : Comp C β) (m₂ : Comp C γ) : ⟦m₁ ∥ m₂⟧ = ⟦m₁⟧ ∥ ⟦m₂⟧ :=
   Comp.run_par m₁ m₂
 
 end CompPrograms

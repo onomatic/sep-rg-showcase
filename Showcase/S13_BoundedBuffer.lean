@@ -10,10 +10,13 @@ to take. Clients see only the input and output cells (the lenses `ioC`, `ioA`). 
 programs, Lean's `repeat` loops over `Comp`.
 
 The specification is the same pair of threads over a plain list: enqueue while shorter than the
-capacity, dequeue the head. The statement is `Implements` of the two pairs' runs (`Comp.run`, the
-command a program is): whatever clients see of the buffer's pair of threads, from an empty
-buffer, they see of the queue's pair, from an empty queue. Nothing in it mentions how the two are
-related.
+capacity, dequeue the head. The statement compares the blocks of the two pairs' runs
+(`⟪init ▸ c⟫ v`, observed through `v`; `⟦m⟧`, the command a program is):
+
+    ⟪empty ▸ ⟦producerC cap ∥ consumerC⟧⟫ ioC ≤ ⟪empty ▸ ⟦producerA cap ∥ consumerA⟧⟫ ioA
+
+whatever clients see of the buffer's pair of threads, from an empty buffer, they see of the
+queue's pair, from an empty queue. Nothing in it mentions how the two are related.
 
 The proof is one call, `dr_vcgen sim Win using Set.univ, enqC ∪ deqC`: the coupling is that the
 queue is the window between the head and the tail, and each thread's steps are among the
@@ -194,13 +197,12 @@ theorem buf_init : ∀ (c : BufC), c.hd = 0 ∧ c.tl = 0 →
   rw [window, h₁, h₂]
   rfl
 
-open TwoThreadAlgebra in
+open Comp in
 /-- **A bounded buffer, producer and consumer in parallel, implements a queue.** -/
-theorem buffer_implements (cap : ℕ) [∀ σ, ImmediateAborts (K σ)] {D : Type}
-    [TwoThreadAlgebra D (BufC × BufA)] [ParSpan (K (BufC × BufA)) (BufC × BufA) D]
-    [ParSpanLaws (K (BufC × BufA)) (BufC × BufA) D] :
-    Implements ioC {c | c.hd = 0 ∧ c.tl = 0} (Comp.par (producerC cap) consumerC : Comp (K BufC) _).run
-      ioA {a | a.q = []} (Comp.par (producerA cap) consumerA : Comp (K BufA) _).run := by
+theorem buffer_implements (cap : ℕ) [∀ σ, ImmediateAborts (K σ)]
+    [TwoThreads (K (BufC × BufA)) (BufC × BufA)] :
+    ⟪{c | c.hd = 0 ∧ c.tl = 0} ▸ (⟦producerC cap ∥ consumerC⟧ : K BufC)⟫ ioC ≤
+      ⟪{a | a.q = []} ▸ (⟦producerA cap ∥ consumerA⟧ : K BufA)⟫ ioA := by
   dr_vcgen sim Win using Set.univ, enqC ∪ deqC
   case hinit => exact buf_init
   case hsim => exact buf_sim

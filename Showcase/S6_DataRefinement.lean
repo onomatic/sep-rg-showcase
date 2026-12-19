@@ -4,17 +4,20 @@ import RGAlgebra
 # 6. Data refinement
 
 A data structure is a block: its representation is hidden, and clients see only an observable
-part through a lens (`RGAlgebra.block`). `Implements vc ic mc va ia ma` says every behaviour a
-client can observe of the concrete block is one of the abstract block: `vc`, `ic` and `mc` are
-the concrete observable lens, initial states and program, `va`, `ia` and `ma` the abstract ones.
-`ImplementsC` is the same for programs returning values, and `hiddenLens σ` the lens through
-which clients see nothing. The statement is about the two programs only; the coupling is how it
-is proved, not part of what is proved.
+part through a lens. `⟪ic ▸ mc⟫ vc` is the block of `mc` started in `ic` and observed through
+`vc` (`RGAlgebra.block`), and
+
+    ⟪ic ▸ mc⟫ vc ≤ ⟪ia ▸ ma⟫ va          (`Implements`)
+
+says every behaviour a client can observe of the concrete block is one of the abstract block.
+The same notation is used for programs returning values (`ImplementsC`), and `hiddenLens σ` is
+the lens through which clients see nothing. The statement is about the two programs only; the
+coupling is how it is proved, not part of what is proved.
 
 1. **A functional coupling** (a retrieve function from concrete to abstract states): `dr_vcgen`
    reduces the refinement to sequential conditions on the program, with threads inside the
    block handled by the rely-guarantee rule. For refining a parallel program *thread by thread*,
-   coupled refinement (`CoupledRef`) is a congruence for `⨾`, `∥` and iteration.
+   coupled refinement (`c ≤[R] a`, `CoupledRef`) is a congruence for `⨾`, `∥` and iteration.
 2. **A truly relational coupling**, a function in neither direction: the block-level rule
    `Implements.of_rgt` reduces the refinement to conditions on the coupling, the proof giving
    an abstract state coupled to each concrete one.
@@ -56,8 +59,8 @@ def fetchIncA (b : ℕ) : Set (ℕ × ℕ) := {x | x.2 = x.1 + 1 ∧ b = x.1}
 
 /-- With nothing observable and no interference, the conditions are those of sequential
 data refinement. -/
-example : ImplementsC (hiddenLens (ℕ × ℕ)) {p | p = (0, 0)} (fetchInc (K := K))
-    (hiddenLens ℕ) {n | n = 0} (Comp.spec fun b => tspec (fetchIncA b)) := by
+example : ⟪{p | p = (0, 0)} ▸ fetchInc (K := K)⟫ (hiddenLens (ℕ × ℕ)) ≤
+    ⟪{n | n = 0} ▸ Comp.spec fun b => ⟦fetchIncA b⟧⟫ (hiddenLens ℕ) := by
   -- `dr_vcgen` takes the retrieve function.
   dr_vcgen sum with grind [sum, fetchIncA]
 
@@ -87,9 +90,10 @@ omit [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] in
     Comp.spec fun _ => rgt sndFix fstFix {x | x.2.2 = x.1.2 + 1} := by
   rg_vcgen with rg_auto [fstFix, sndFix]
 
+open Comp in
 /-- Bumping both cells in parallel implements adding two to the count. -/
-example : ImplementsC (hiddenLens (ℕ × ℕ)) {p | p = (0, 0)} (Comp.par incL incR : Comp (K _) _)
-    (hiddenLens ℕ) {n | n = 0} (Comp.spec fun _ => tspec {x | x.2 = x.1 + 2}) := by
+example : ⟪{p | p = (0, 0)} ▸ (incL ∥ incR : Comp (K _) _)⟫ (hiddenLens (ℕ × ℕ)) ≤
+    ⟪{n | n = 0} ▸ Comp.spec fun _ => ⟦{x | x.2 = x.1 + 2}⟧⟫ (hiddenLens ℕ) := by
   dr_vcgen sum with grind [sum, fstFix, sndFix]
 
 /-! ### Thread by thread: a parallel program refining a parallel program
@@ -98,11 +102,11 @@ Two abstract counters, kept concretely doubled. A loop adding two to a cell refi
 adding one to its counter, step by step, with no specification in between; coupled refinement is
 a congruence, so the two loops in parallel refine the two abstract loops in parallel.
 
-`CoupledRef Dbl c a`: the concrete command `c` refines the abstract `a` step by step, under the
-coupling `Dbl`, a relation between a concrete state (`p.1`) and an abstract one (`p.2`), not a
-relation between a start and an end. `atom g r` is one step, the program's in `g` or the
-environment's in `r` (S2). For each loop, the condition is that from coupled states a concrete
-step has an abstract step that keeps them coupled. -/
+`c ≤[Dbl] a` (`CoupledRef`): the concrete command `c` refines the abstract `a` step by step,
+under the coupling `Dbl`, a relation between a concrete state (`p.1`) and an abstract one
+(`p.2`), not a relation between a start and an end. `atom g r` is one step, the program's in `g`
+or the environment's in `r` (S2), and `c ^ω` is `c` iterated. For each loop, the condition is
+that from coupled states a concrete step has an abstract step that keeps them coupled. -/
 
 section ThreadByThread
 
@@ -112,20 +116,17 @@ def addFst (k : ℕ) : Set ((ℕ × ℕ) × (ℕ × ℕ)) := {x | x.2.1 = x.1.1 
 def addSnd (k : ℕ) : Set ((ℕ × ℕ) × (ℕ × ℕ)) := {x | x.2.2 = x.1.2 + k ∧ x.2.1 = x.1.1}
 
 theorem fst_loop :
-    CoupledRef Dbl (iter (atom (addFst 2) Set.univ) : K (ℕ × ℕ))
-      (iter (atom (addFst 1) Set.univ)) := by
+    (atom (addFst 2) Set.univ ^ω : K (ℕ × ℕ)) ≤[Dbl] atom (addFst 1) Set.univ ^ω := by
   -- Loop against loop, step against step: what is left is about numbers.
   coupled_vcgen with simp only [Dbl, addFst, Set.mem_ofPred_eq] at *; omega
 
 theorem snd_loop :
-    CoupledRef Dbl (iter (atom (addSnd 2) Set.univ) : K (ℕ × ℕ))
-      (iter (atom (addSnd 1) Set.univ)) := by
+    (atom (addSnd 2) Set.univ ^ω : K (ℕ × ℕ)) ≤[Dbl] atom (addSnd 1) Set.univ ^ω := by
   coupled_vcgen with simp only [Dbl, addSnd, Set.mem_ofPred_eq] at *; omega
 
 example :
-    CoupledRef Dbl
-      (iter (atom (addFst 2) Set.univ) ∥ iter (atom (addSnd 2) Set.univ) : K (ℕ × ℕ))
-      (iter (atom (addFst 1) Set.univ) ∥ iter (atom (addSnd 1) Set.univ)) :=
+    (atom (addFst 2) Set.univ ^ω ∥ atom (addSnd 2) Set.univ ^ω : K (ℕ × ℕ)) ≤[Dbl]
+      atom (addFst 1) Set.univ ^ω ∥ atom (addSnd 1) Set.univ ^ω :=
   fst_loop.par snd_loop
 
 end ThreadByThread
@@ -179,8 +180,8 @@ def qc : Set (CState × CState) := {x | x.2.n = x.1.n + 1 ∧ x.2.out = x.2.n % 
 def qa : Set (AState × AState) := {x | x.2.m % 2 = (x.1.m + 1) % 2 ∧ x.2.out = x.2.m % 2}
 
 theorem parity_implements :
-    Implements outC {s | s.n = 0} (rgt rc gc qc : K CState)
-      outA {s | s.m = 0} (rgt Set.univ Set.univ qa) := by
+    ⟪{s | s.n = 0} ▸ (rgt rc gc qc : K CState)⟫ outC ≤
+      ⟪{s | s.m = 0} ▸ rgt Set.univ Set.univ qa⟫ outA := by
   refine Implements.of_rgt outC outA Par ?hR ?hinit le_rfl ?hr ?hgD ?hg ?hq
   -- Clients changing the published cell keep the coupling.
   case hR => intro c a u h _; exact h
@@ -208,13 +209,13 @@ length; it refuses (aborts) once the log is full. The concrete one keeps only a 
 it and publishes it, with the same check. The coupling, the count is the log's length, relates
 one counter to many logs, so there is no retrieve function from concrete to abstract states.
 
-Coupled refinement step by step (`CoupledRef`) would ask every coupled abstract move to be an
-append, and a move from one log to another of the next length need not be. A forward simulation
-chooses the move (`G`): the abstract state appends an entry. Only the runs so chosen are compared
-(`CoupledRefS`), the check by the check, failing together (`CoupledRefS.assert_le`), and the
-step by the step. With the concrete program split into what it does without aborting and where
-it aborts (`AbortSplit`), that gives the refinement of the blocks
-(`Implements.of_coupledRefS`). All of that is mechanical, and `dr_vcgen sim` does it; what is
+Coupled refinement step by step (`c ≤[R] a`, `CoupledRef`) would ask every coupled abstract
+move to be an append, and a move from one log to another of the next length need not be. A
+forward simulation chooses the move (`G`): the abstract state appends an entry. Only the runs so
+chosen are compared (`c ≤[R; G, E] a`, `CoupledRefS`), the check by the check, failing together
+(`CoupledRefS.assert_le`), and the step by the step. With the concrete program split into what
+it does without aborting and where it aborts (`AbortSplit`), that gives the refinement of the
+blocks (`Implements.of_coupledRefS`). All of that is mechanical, and `dr_vcgen sim` does it; what is
 left is the coupling's start and the simulation's choice of abstract state. -/
 
 section SequenceNumbers
@@ -261,11 +262,11 @@ def appends : Set ((SeqC × LogA) × (SeqC × LogA)) := {p | ∃ e, p.2.2.log = 
 
 /-- Concrete service: while not full, bump. -/
 noncomputable def issueC (cap : ℕ) : K SeqC :=
-  iter (assert {s | s.n < cap} ⨾ atom bump Set.univ)
+  (assert {s | s.n < cap} ⨾ atom bump Set.univ) ^ω
 
 /-- Abstract service: while not full, append. -/
 noncomputable def issueA (cap : ℕ) : K LogA :=
-  iter (assert {s | s.log.length < cap} ⨾ atom append Set.univ)
+  (assert {s | s.log.length < cap} ⨾ atom append Set.univ) ^ω
 
 /-- The simulation: each bump is matched by appending an entry. -/
 theorem bump_sim : ∀ c a c', (c, a) ∈ Len → outS.get c = outL.get a → (c, c') ∈ bump →
@@ -281,7 +282,7 @@ check against check and bump against append (`coupled_vcgen`), shows the service
 before it aborts (`guar_vcgen`), and closes what that leaves about states by `grind`. Left are
 the start and the simulation, where the abstract state is chosen. -/
 theorem issue_implements (cap : ℕ) :
-    Implements outS {s | s.n = 0} (issueC cap : K SeqC) outL {s | s.log = []} (issueA cap) := by
+    ⟪{s | s.n = 0} ▸ (issueC cap : K SeqC)⟫ outS ≤ ⟪{s | s.log = []} ▸ issueA cap⟫ outL := by
   dr_vcgen sim Len using appends, bump with grind [Len, bump, append, appends, outS, outL]
   -- Initially coupled: the empty log.
   case hinit => exact fun c (hc : c.n = 0) => ⟨⟨[], c.out⟩, rfl, hc, rfl⟩
@@ -302,19 +303,17 @@ is a span over two threads (`ParSpan`), as for runs (S3), and splits the simulat
 between the threads.
 
 For the block, the concrete program guarantees its steps are bumps before it aborts
-(`Guarantees`), which `∥` keeps, rather than splitting where it aborts: where two threads abort
-is not split thread by thread. Where a program aborts at once is a set of states
+(`c ⊩ guar g`, `Guarantees`), which `∥` keeps, rather than splitting where it aborts: where two
+threads abort is not split thread by thread. Where a program aborts at once is a set of states
 (`ImmediateAborts`, which runs satisfy), and that is what carries the aborts to the coupled
 runs. The proof is the same as for one issuer: the tactic finds the span from the instances. -/
 
-open TwoThreadAlgebra in
 /-- **Two concurrent issuers implement two concurrent appenders**, the checks included: the
 abstract threads abort exactly where the concrete ones do. -/
-theorem issuers_implements (cap : ℕ) [∀ σ, ImmediateAborts (K σ)] {D : Type}
-    [TwoThreadAlgebra D (SeqC × LogA)] [ParSpan (K (SeqC × LogA)) (SeqC × LogA) D]
-    [ParSpanLaws (K (SeqC × LogA)) (SeqC × LogA) D] :
-    Implements outS {s | s.n = 0} (issueC cap ∥ issueC cap : K SeqC)
-      outL {s | s.log = []} (issueA cap ∥ issueA cap) := by
+theorem issuers_implements (cap : ℕ) [∀ σ, ImmediateAborts (K σ)]
+    [TwoThreads (K (SeqC × LogA)) (SeqC × LogA)] :
+    ⟪{s | s.n = 0} ▸ (issueC cap ∥ issueC cap : K SeqC)⟫ outS ≤
+      ⟪{s | s.log = []} ▸ issueA cap ∥ issueA cap⟫ outL := by
   dr_vcgen sim Len using appends, bump with grind [Len, bump, append, appends, outS, outL]
   case hinit => exact fun c (hc : c.n = 0) => ⟨⟨[], c.out⟩, rfl, hc, rfl⟩
   case hsim => exact bump_sim

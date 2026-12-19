@@ -14,8 +14,8 @@ The algebra is built in layers, and each layer supports its own logic:
 
 1. a **complete lattice** of commands: arbitrary (not only finite) nondeterministic choice;
 2. with **sequential composition and tests** (`SeqAlgebra`, `SeqTests`): `c ⨾ d` runs `c` then
-   `d`, and the test `τ p` goes on where `p` holds; Hoare logic, with triples `{p} c {q}` defined
-   as `τ p ⨾ c ≤ c ⨾ τ q`, as in Kleene algebra with tests;
+   `d`, and the test `τ p` goes on where `p` holds; Hoare logic, with triples `⦃p⦄ c ⦃q⦄`
+   defined as `τ p ⨾ c ≤ c ⨾ τ q`, as in Kleene algebra with tests;
 3. with **parallel composition and weak conjunction** (`RelyGuaranteeAlgebra`), related by
    exchange laws;
 4. with **program and environment steps** (`π r` and `ε r`; `Steps` supplies `π` alone, and
@@ -58,47 +58,47 @@ every nonempty choice on the right. -/
 example (S : Set C) : sSup S ⨾ d = ⨆ c ∈ S, c ⨾ d := sSup_seq S d
 example : nil ⨾ c = c := nil_seq c
 
-/-! Iteration `iter c` is the greatest fixed point of `x ↦ nil ⊔ c ⨾ x`: finitely or infinitely
-many iterations. `fiter c`, the least, is the finite iterations. -/
+/-! Iteration `c ^ω` (`iter c`) is the greatest fixed point of `x ↦ nil ⊔ c ⨾ x`: finitely or
+infinitely many iterations. `c ^*` (`fiter c`), the least, is the finite iterations. -/
 
-example : iter c = nil ⊔ c ⨾ iter c := iter_unfold c
-/-- Isolation: the finite iterations, or the infinite ones (`infiter`). -/
-example : iter c = fiter c ⊔ infiter c := iter_isolation c
+example : c ^ω = nil ⊔ c ⨾ c ^ω := iter_unfold c
+/-- Isolation: the finite iterations, or the infinite ones (`c ^∞`, `infiter c`). -/
+example : c ^ω = c ^* ⊔ c ^∞ := iter_isolation c
 
 end Lattice
 
 /-! A test `τ p` terminates where `p` holds and is magic elsewhere; a program step `π r` moves
-the state along `r`. The Hoare triple `{p} c {q}` is `τ p ⨾ c ≤ c ⨾ τ q`: run from `p`, `c`
-behaves as `c` followed by checking `q`. Its rules are laws of the algebra. -/
+the state along `r`. The Hoare triple `⦃p⦄ c ⦃q⦄` (`HTriple`) is `τ p ⨾ c ≤ c ⨾ τ q`: run from
+`p`, `c` behaves as `c` followed by checking `q`. Its rules are laws of the algebra. -/
 
 section Hoare
 
 variable {α : Type} {C : Type*} [SeqAlgebra C] [SeqTests C (Set α)] [Steps C α]
   {p q r b : Set α} {c d : C}
 
-example : HTriple p c q ↔ (τ p : C) ⨾ c ≤ c ⨾ τ q := Iff.rfl
+example : ⦃p⦄ c ⦃q⦄ ↔ (τ p : C) ⨾ c ≤ c ⨾ τ q := Iff.rfl
 
-example (h₁ : HTriple p c q) (h₂ : HTriple q d r) : HTriple p (c ⨾ d) r := h₁.seq h₂
+example (h₁ : ⦃p⦄ c ⦃q⦄) (h₂ : ⦃q⦄ d ⦃r⦄) : ⦃p⦄ c ⨾ d ⦃r⦄ := h₁.seq h₂
 
 /-- A step meets every triple its relation justifies. -/
-example {r : Set (α × α)} (h : ∀ x ∈ r, x.1 ∈ p → x.2 ∈ q) : HTriple p (π r : C) q :=
+example {r : Set (α × α)} (h : ∀ x ∈ r, x.1 ∈ p → x.2 ∈ q) : ⦃p⦄ (π r : C) ⦃q⦄ :=
   htriple_step h
 
 /-- Choice among any set of commands: each must meet the triple. -/
-example {S : Set C} (h : ∀ c ∈ S, HTriple p c q) : HTriple p (sSup S) q := HTriple.choice h
+example {S : Set C} (h : ∀ c ∈ S, ⦃p⦄ c ⦃q⦄) : ⦃p⦄ sSup S ⦃q⦄ := HTriple.choice h
 
 omit [Steps C α] in
 /-- Conditionals and loops are built from tests, choice and iteration, and their rules are
 derived, not assumed. -/
-theorem if_rule (h₁ : HTriple (p ⊓ b) c q) (h₂ : HTriple (p ⊓ bᶜ) d q) :
-    HTriple p (τ b ⨾ c ⊔ τ bᶜ ⨾ d) q :=
+theorem if_rule (h₁ : ⦃p ⊓ b⦄ c ⦃q⦄) (h₂ : ⦃p ⊓ bᶜ⦄ d ⦃q⦄) :
+    ⦃p⦄ τ b ⨾ c ⊔ τ bᶜ ⨾ d ⦃q⦄ :=
   ((HTriple.test p b).seq h₁).sup ((HTriple.test p bᶜ).seq h₂)
 
 omit [Steps C α] in
-/-- `while b do c` is `fiter (τ b ⨾ c) ⨾ τ bᶜ`: finitely many rounds of the body where `b`
+/-- `while b do c` is `(τ b ⨾ c) ^* ⨾ τ bᶜ`: finitely many rounds of the body where `b`
 holds, then `b` fails. -/
-theorem while_rule (h : HTriple (p ⊓ b) c p) :
-    HTriple p (fiter (τ b ⨾ c) ⨾ τ bᶜ) (p ⊓ bᶜ) :=
+theorem while_rule (h : ⦃p ⊓ b⦄ c ⦃p⦄) :
+    ⦃p⦄ (τ b ⨾ c) ^* ⨾ τ bᶜ ⦃p ⊓ bᶜ⦄ :=
   ((HTriple.test p b).seq h).fiter.seq (HTriple.test p bᶜ)
 
 end Hoare
@@ -108,14 +108,14 @@ section Examples
 variable {C : Type*} [SeqAlgebra C] [SeqTests C (Set ℕ)] [Steps C ℕ]
 
 /-- Choosing any even number, from infinitely many assignments, ends in an even number. -/
-example : HTriple Set.univ (⨆ k : ℕ, π (fnRel fun _ => 2 * k) : C) {n | n % 2 = 0} :=
+example : ⦃Set.univ⦄ (⨆ k : ℕ, π (fnRel fun _ => 2 * k) : C) ⦃{n | n % 2 = 0}⦄ :=
   HTriple.choice (by
     rintro _ ⟨k, rfl⟩
     exact htriple_fn fun _ _ => Nat.mul_mod_right 2 k)
 
 /-- Counting down to zero. -/
-example : HTriple (Set.univ : Set ℕ)
-    (fiter (τ {n | 0 < n} ⨾ π (fnRel (· - 1))) ⨾ τ {n | 0 < n}ᶜ : C) {n | n = 0} :=
+example : ⦃(Set.univ : Set ℕ)⦄
+    ((τ {n | 0 < n} ⨾ π (fnRel (· - 1))) ^* ⨾ τ {n | 0 < n}ᶜ : C) ⦃{n | n = 0}⦄ :=
   (while_rule (htriple_fn fun _ _ => trivial)).conseq le_rfl fun n hn => by
     simpa using hn.2
 
@@ -159,8 +159,8 @@ variable {α : Type} {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set α)] [Sy
   [InfiniteSync C α]
 
 /-- `skip` lets the environment take any steps; `chaos` allows any steps at all. -/
-example : (skip : C) = iter (ε Set.univ) := skip_eq
-example : (chaos : C) = iter (atom Set.univ Set.univ) := chaos_eq_iter
+example : (skip : C) = ε Set.univ ^ω := skip_eq
+example : (chaos : C) = atom Set.univ Set.univ ^ω := chaos_eq_iter
 
 /-- In parallel, a joint step is one thread's program step that the other's rely admits, or an
 environment step both admit. -/
@@ -178,15 +178,15 @@ example (g₁ r₁ g₂ r₂ : Set (α × α)) :
 
 /-! `rgSpec r g`: the program's steps are in `g` while the environment's are in `r`; once the
 environment breaks `r`, anything may happen. Its two halves are the guarantee `guar g` and the
-rely `rely r`; with a postcondition (`tspec q`: terminate, the end related to the start by `q`)
-they make the rely-guarantee specification `rgt r g q`: rely `r`, guarantee `g`, postcondition
-`q`, as one command. It has no precondition: a precondition is a test in front,
+rely `rely r`; with a postcondition (`⟦q⟧`, `tspec q`: terminate, the end related to the start by
+`q`) they make the rely-guarantee specification `rgt r g q`: rely `r`, guarantee `g`,
+postcondition `q`, as one command. It has no precondition: a precondition is a test in front,
 `τ p ⨾ c ≤ rgt r g q`. -/
 
 example (r g : Set (α × α)) : (rgSpec r g : C) = nil ⊔ atom g r ⨾ rgSpec r g ⊔ ε rᶜ ⨾ ⊤ :=
   rgSpec_unfold r g
 
-example (r g q : Set (α × α)) : (rgt r g q : C) = guar g ⋒ rely r ⋒ tspec q := rfl
+example (r g q : Set (α × α)) : (rgt r g q : C) = guar g ⋒ rely r ⋒ ⟦q⟧ := rfl
 
 /-- Guarantees combine by intersection under `⋒`, and by union under `∥`. -/
 example (g₁ g₂ : Set (α × α)) : (guar g₁ : C) ⋒ guar g₂ = guar (g₁ ∩ g₂) :=
