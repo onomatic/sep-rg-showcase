@@ -51,7 +51,7 @@ Paths under `SepAlg/` are in `sep-alg`; under `RGAlgebra/`, `Obs/` and `RGAlgebr
 - Verification conditions: `RGAlgebra/RGVCGen.lean`.
 - Data refinement: `RGAlgebra/Presheaf/`, starting from `rg-algebra`'s `docs/Map.md`, which
   says which theorem and tactic fit which situation; the design notes are in
-  `docs/DataRefinement.md`.
+  `docs/DataRefinement.md`. Couplings in separation logic: `SepRG/SLCoupling.lean`.
 
 ## Limits worth stating
 
@@ -85,8 +85,10 @@ Paths under `SepAlg/` are in `sep-alg`; under `RGAlgebra/`, `Obs/` and `RGAlgebr
 - S9's knot is proved with sets of states. Its rule for the fetch–execute loop is also stated
   in separation logic (`runFrom_sl`), but the knot's two bodies are checked against the
   set-based version only.
-- Data refinement and separation logic do not meet yet: couplings are relations on states, not
-  assertions.
+- Data refinement and separation logic meet at the simulation (S15): a coupling is an assertion,
+  and the simulation splits by ownership. Coupled refinement of the programs themselves, thread
+  by thread (`CoupledRefS`), still splits states as products, so threads on separate cells of
+  one state are not yet refined by ownership.
 - S11's searches and writers are partial correctness, as a thread may hold a lock forever. Each
   writer inserts one key, and the closed system starts from states with nothing half written.
 - A method's contract (S5) is used at a call through the contract as a program and the

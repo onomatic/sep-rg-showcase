@@ -131,10 +131,9 @@ theorem clearZp_sl (z : ℕ → ℕ) :
   all_goals first
     | omega
     | rfl
-    | exact (cleared_zero z).symm
     -- The last round clears the last byte.
-    | (obtain rfl : k = 1
-       · omega
+    | (have hk : k = 1 := by omega
+       subst hk
        exact update_cleared 255 z)
     | (rw [update_cleared]
        congr 1
