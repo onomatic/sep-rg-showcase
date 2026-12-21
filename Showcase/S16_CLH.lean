@@ -253,57 +253,21 @@ theorem stable_relMid : Stable (RelMid i ∩ Invar N) (Rely N i) :=
 theorem acq1 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Mid0 i ∩ Invar N)
       (Comp.update (markWaiting i) : Comp C Unit) (fun _ => true) fun _ => Mid1 i ∩ Invar N := by
-  refine step_rg stable_mid0 stable_mid1 ?_ ?_ ?_
-  · rintro s ⟨⟨hn, he⟩, hc, hl, hw, hnd, hlt, hinj, hne⟩
-    refine ⟨hc, ?_, fun j hj => ?_, hnd, hlt, hinj, hne⟩
-    · change (Function.update s.heap (s.myptr i) ⟨true⟩ s.lone).wait = false
-      rw [Function.update_of_ne (by rw [he]; exact (hne i hi).symm)]
-      exact hl
-    · change (Function.update s.heap (s.myptr i) ⟨true⟩ (s.reserved j)).wait = true
-      rw [Function.update_apply]
-      split_ifs
-      · rfl
-      · exact hw j hj
-  · rintro s ⟨⟨hn, he⟩, -⟩
-    exact ⟨hn, he, by simp [markWaiting]⟩
-  · rintro s ⟨⟨hn, he⟩, hc, hl, hw, hnd, hlt, hinj, hne⟩ j hj hji
-    refine ⟨rfl, rfl, rfl, rfl, QueueContract.refl _ _, ?_⟩
-    change (Function.update s.heap (s.myptr i) ⟨true⟩ (s.reserved j)).wait =
-      (s.heap (s.reserved j)).wait
-    rw [Function.update_of_ne (by rw [he]; exact fun h => hji (hinj j hj i hi h))]
+  refine step_rg stable_mid0 stable_mid1 ?_ ?_ ?_ <;>
+  · simp only [Mid0, Mid1, Invar, Contract, markWaiting, Set.mem_inter_iff, Set.mem_ofPred_eq,
+      Function.update_apply]
+    grind
 
 /-- Enqueueing (`acq_2`): the chain of predecessors grows by the own node. -/
 theorem acq2 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Mid1 i ∩ Invar N)
       (Comp.update (enqueue i) : Comp C Unit) (fun _ => true) fun _ => Mid2 i ∩ Invar N := by
-  refine step_rg stable_mid1 stable_mid2 ?_ ?_ ?_
-  · rintro s ⟨⟨hn, he, hwt⟩, hc, hl, hw, hnd, hlt, hinj, hne⟩
-    have hmap : s.queue.map (Function.update s.prev i s.tail) = s.queue.map s.prev :=
-      List.map_congr_left fun j hj => Function.update_of_ne (by rintro rfl; exact hn hj) _ _
-    refine ⟨?_, hl, ?_, ?_, ?_, hinj, hne⟩
-    · change s.lone :: (s.queue ++ [i]).map s.reserved =
-        (s.queue ++ [i]).map (Function.update s.prev i s.tail) ++ [s.myptr i]
-      rw [List.map_append, List.map_append, hmap, ← List.cons_append, hc, he]
-      simp
-    · change ∀ j ∈ s.queue ++ [i], (s.heap (s.reserved j)).wait = true
-      intro j hj
-      rcases List.mem_append.mp hj with hj | hj
-      · exact hw j hj
-      · rw [List.mem_singleton.mp hj, ← he, hwt]
-    · change (s.queue ++ [i]).Nodup
-      rw [List.nodup_append]
-      exact ⟨hnd, List.nodup_singleton _,
-        by simpa using fun (a : ℕ) (ha : a ∈ s.queue) (e : a = i) => hn (e ▸ ha)⟩
-    · change ∀ j ∈ s.queue ++ [i], j < N
-      intro j hj
-      rcases List.mem_append.mp hj with hj | hj
-      · exact hlt j hj
-      · rw [List.mem_singleton.mp hj]
-        exact hi
-  · rintro s ⟨⟨hn, he, -⟩, -⟩
-    exact ⟨List.mem_append_right _ (List.mem_singleton_self _), he⟩
-  · rintro s ⟨⟨hn, he, hwt⟩, -⟩ j hj hji
-    exact ⟨rfl, Function.update_of_ne hji _ _, rfl, rfl, QueueContract.enq hji, rfl⟩
+  refine step_rg stable_mid1 stable_mid2 ?_ ?_ ?_ <;>
+  · simp only [Mid1, Mid2, Invar, Contract, enqueue, Set.mem_inter_iff, Set.mem_ofPred_eq]
+    intro s hs
+    try simp only [List.map_append, map_update_of_not_mem hs.1.1, List.map_cons, List.map_nil,
+      Function.update_self, List.nodup_append, List.mem_append, List.mem_singleton]
+    grind
 
 /-- Keeping the predecessor (`acq_3`). -/
 theorem acq3 :
@@ -317,8 +281,10 @@ theorem acq3 :
 predecessor is the spare node. -/
 theorem acq4 :
     Comp.RGPTriple (relRTC (Rely N i)) (Guar N i) (Mid3 i ∩ Invar N)
-      (Comp.spinUntil (fun s => !(s.heap (s.prev i)).wait) : Comp C Unit) fun _ => Mid4 i ∩ Invar N := by
-  refine Comp.RGPTriple.spinUntil (diagonal_le_guar N i) stable_mid3 stable_mid4 fun s ⟨⟨hq, he, ht⟩, hI⟩ hfree => ?_
+      (Comp.spinUntil (fun s => !(s.heap (s.prev i)).wait) : Comp C Unit)
+      fun _ => Mid4 i ∩ Invar N := by
+  refine Comp.RGPTriple.spinUntil (diagonal_le_guar N i) stable_mid3 stable_mid4
+    fun s ⟨⟨hq, he, ht⟩, hI⟩ hfree => ?_
   have hw : (s.heap (s.prev i)).wait = false := by simpa using hfree
   have hh := atHead_of_not_wait _ hI hq hw
   obtain ⟨t, hqt⟩ := atHead_iff.mp hh
@@ -329,70 +295,14 @@ the predecessor's, becomes the own, and `i` leaves the head of the queue. -/
 theorem rel1 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Mid4 i ∩ Invar N)
       (Comp.update (handOver i) : Comp C Unit) (fun _ => true) fun _ => RelMid i ∩ Invar N := by
-  refine step_rg stable_mid4 stable_relMid ?_ ?_ ?_
-  · rintro s ⟨⟨hh, he, ht⟩, hc, hl, hw, hnd, hlt, hinj, hne⟩
+  refine step_rg stable_mid4 stable_relMid ?_ ?_ ?_ <;>
+  · simp only [Mid4, RelMid, Invar, Contract, handOver, Set.mem_inter_iff, Set.mem_ofPred_eq]
+    rintro s ⟨⟨hh, he, ht⟩, hI⟩
     obtain ⟨t, hq⟩ := atHead_iff.mp hh
-    rw [hq] at hc hw hnd hlt
-    have hit : i ∉ t := (List.nodup_cons.mp hnd).1
-    have hres : t.map (Function.update s.reserved i s.lone) = t.map s.reserved :=
-      List.map_congr_left fun j hj => Function.update_of_ne (by rintro rfl; exact hit hj) _ _
-    have hother : ∀ j ∈ t, s.reserved j ≠ s.myptr i := fun j hj e => by
-      rw [hinj j (hlt j (List.mem_cons_of_mem _ hj)) i hi (e.trans he)] at hj
-      exact hit hj
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · change s.reserved i :: (s.queue.tail).map (Function.update s.reserved i s.lone) =
-        (s.queue.tail).map s.prev ++ [s.tail]
-      rw [hq, List.tail_cons, hres]
-      simpa using (List.cons.inj hc).2
-    · change (Function.update s.heap (s.myptr i) ⟨false⟩ (s.reserved i)).wait = false
-      rw [← he, Function.update_self]
-    · change ∀ j ∈ s.queue.tail, (Function.update s.heap (s.myptr i) ⟨false⟩
-        (Function.update s.reserved i s.lone j)).wait = true
-      rw [hq, List.tail_cons]
-      intro j hj
-      rw [Function.update_of_ne (f := s.reserved) (show j ≠ i by rintro rfl; exact hit hj),
-        Function.update_of_ne (hother j hj)]
-      exact hw j (List.mem_cons_of_mem _ hj)
-    · change (s.queue.tail).Nodup
-      rw [hq]
-      exact (List.nodup_cons.mp hnd).2
-    · change ∀ j ∈ s.queue.tail, j < N
-      rw [hq]
-      exact fun j hj => hlt j (List.mem_cons_of_mem _ hj)
-    · intro a ha b hb hab
-      change Function.update s.reserved i s.lone a = Function.update s.reserved i s.lone b at hab
-      simp only [Function.update_apply] at hab
-      split_ifs at hab with h₁ h₂ h₂
-      · rw [h₁, h₂]
-      · exact absurd hab.symm (hne b hb)
-      · exact absurd hab (hne a ha)
-      · exact hinj a ha b hb hab
-    · intro k hk
-      change Function.update s.reserved i s.lone k ≠ s.reserved i
-      rw [Function.update_apply]
-      split_ifs with h
-      · exact (hne i hi).symm
-      · exact fun e => h (hinj k hk i hi e)
-  · rintro s ⟨⟨hh, he, ht⟩, hI⟩
-    obtain ⟨t, hq⟩ := atHead_iff.mp hh
-    have hnd := hI.2.2.2.1
-    rw [hq] at hnd
-    refine ⟨?_, ?_⟩
-    · change i ∉ s.queue.tail
-      rw [hq]
-      exact (List.nodup_cons.mp hnd).1
-    · change s.tmp i = Function.update s.reserved i s.lone i
-      rw [Function.update_self, ht]
-  · rintro s ⟨⟨hh, he, ht⟩, hc, hl, hw, hnd, hlt, hinj, hne⟩ j hj hji
-    have hne' : s.reserved j ≠ s.myptr i := fun e => hji (hinj j hj i hi (e.trans he))
-    refine ⟨rfl, rfl, rfl, Function.update_of_ne hji _ _, QueueContract.tail ?_, ?_⟩
-    · obtain ⟨t, hq⟩ := atHead_iff.mp hh
-      rw [hq, atHead_iff]
-      rintro ⟨_, hjt⟩
-      exact hji (List.cons.inj hjt).1.symm
-    · change (Function.update s.heap (s.myptr i) ⟨false⟩
-        (Function.update s.reserved i s.lone j)).wait = (s.heap (s.reserved j)).wait
-      rw [Function.update_of_ne hji, Function.update_of_ne hne']
+    clear hh
+    simp only [hq, List.tail_cons, List.map_cons, List.nodup_cons, List.mem_cons] at hI ⊢
+    simp only [map_update_of_not_mem hI.2.2.2.1.1, Function.update_apply]
+    grind
 
 /-- Taking the predecessor's node as the own (`rel_2`). -/
 theorem rel2 :
@@ -417,7 +327,8 @@ theorem acquire_rgS (i : ℕ) (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Mid0 i ∩ Invar N)
       (acquire i : Comp C Unit) (fun _ => true) fun _ => Mid4 i ∩ Invar N :=
   (acq1 hi).bind fun _ =>
-    (Comp.RGPTriple.of_stepping (acq2 hi)).bind fun _ => (Comp.RGPTriple.of_stepping acq3).bind fun _ => acq4
+    (Comp.RGPTriple.of_stepping (acq2 hi)).bind fun _ =>
+      (Comp.RGPTriple.of_stepping acq3).bind fun _ => acq4
 
 /-- Acquiring (`acq_combined`): from not queued, to holding the lock. -/
 theorem acquire_rg (i : ℕ) (hi : i < N) :
@@ -461,17 +372,8 @@ theorem guar_le_rely {j k : ℕ} (hk : k < N) (hjk : j ≠ k) : Guar N j ⊆ Rel
 theorem init_pre (s : St) (hs : s ∈ Init N) : ∀ j < N, s ∈ Mid0 j ∩ Invar N := by
   obtain ⟨hq, htl, htN, hw, hp⟩ := hs
   intro j hj
-  refine ⟨⟨by simp [hq], by rw [(hp j hj).1, (hp j hj).2]⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · simp [hq, htl]
-  · rw [← htl]; exact hw
-  · simp [hq]
-  · simp [hq]
-  · simp [hq]
-  · intro a ha b hb hab
-    rwa [(hp a ha).2, (hp b hb).2] at hab
-  · intro a ha
-    rw [(hp a ha).2, ← htl, htN]
-    exact Nat.ne_of_lt ha
+  simp [Mid0, Invar, hq, ← htl]
+  grind
 
 /-- **The CLH lock** (`clhs__global`): `N` threads, each acquiring and releasing forever, from the
 start, with nothing else running, keep to their guarantees; none ever ends. -/

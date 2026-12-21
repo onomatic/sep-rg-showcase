@@ -140,16 +140,11 @@ when it is at the head (`in_queue_not_wait_is_head`, and the head's predecessor 
 node, which is free). -/
 theorem predFree_iff {N i : ℕ} {s : St} (hI : s ∈ Invar N) (hi : i ∈ s.queue) :
     predFree i s = atHead i s.queue := by
-  unfold predFree atHead
-  cases hw : (s.heap (s.prev i)).wait
-  · have := atHead_of_not_wait N hI hi hw
-    simp only [Bool.not_false]
-    exact (decide_eq_true (show s.queue.head? = some i from this)).symm
-  · simp only [Bool.not_true]
-    refine (decide_eq_false fun hh => ?_).symm
-    obtain ⟨t, hq⟩ := Queue.atHead_iff.mp hh
-    rw [prev_head hI.1 hq, hI.2.1] at hw
-    exact Bool.noConfusion hw
+  have := atHead_of_not_wait N hI hi
+  have := fun t => prev_head (i := i) (t := t) hI.1
+  have := hI.2.1
+  simp only [predFree, atHead, Queue.AtHead] at *
+  grind [List.head?_eq_some_iff]
 
 /-- **Spinning** (`WHILE wait (heap (prev i)) DO SKIP OD`) refines the abstract spin
 (`WHILE hd queue ≠ i DO SKIP OD`), test by test, where the invariant holds and the thread is
@@ -161,14 +156,9 @@ theorem spin_refines (N i : ℕ) :
   have hw : ∀ b, ∀ c c' a a', (c, c') ∈ testRel (predFree i) b → (c, a) ∈ QSpin N i →
       (c', a') ∈ QSpin N i → (a, a') ∈ testRel (atHead i) b := by
     rintro b c c' a a' ⟨hcc, hb⟩ ⟨⟨ha, hI⟩, hi⟩ ⟨⟨ha', -⟩, -⟩
-    change c' = c at hcc
-    change a = c.queue at ha
-    change a' = c'.queue at ha'
-    rw [hcc] at ha'
-    refine ⟨ha'.trans ha.symm, ?_⟩
-    change atHead i a = b
-    rw [ha, ← predFree_iff hI hi]
-    exact hb
+    have := predFree_iff hI hi
+    simp only [testRel, Q, Queued, Set.mem_ofPred_eq] at *
+    grind
   exact (CoupledRef.iter (CoupledRef.pstep hR (hw false))).seq (CoupledRef.pstep hR (hw true))
 
 /-! ### The spin as a phase

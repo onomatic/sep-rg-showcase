@@ -240,50 +240,36 @@ theorem stable_out : Stable (Out i ∩ Invar N) (Rely N i) :=
   stable_of fun _ _ ⟨⟨_, _, hq, _⟩, _⟩ _ _ hn h => hn (hq.1.mpr h)
 
 theorem stable_a1 : Stable (A1 i ∩ Invar N) (Rely N i) :=
-  stable_of fun _ _ ⟨⟨_, _, hq, _⟩, hk, _⟩ _ _ ⟨hn, hks⟩ => by
-    have hn' : i ∉ _ := fun h => hn (hq.1.mpr h)
-    refine ⟨hn', ?_⟩
-    by_contra hc
-    exact hn' (hk (by rw [hks]; exact fun e => hc e.symm)).1
+  stable_of fun _ _ ⟨⟨_, _, hq, _⟩, _⟩ _ _ _ => by
+    simp only [A1, Set.mem_ofPred_eq] at *
+    grind [hq.1]
 
 theorem stable_a2 : Stable (A2 i ∩ Invar N) (Rely N i) :=
-  stable_of fun x y hr hx hy ⟨hn, hks, hw⟩ => by
-    obtain ⟨hn', hks'⟩ := (stable_a1 (N := N) (i := i) (x, y) ⟨hr, fun _ => hy⟩ ⟨⟨hn, hks⟩, hx⟩).1
-    refine ⟨hn', hks', ?_⟩
-    by_contra hc
-    exact hn (hr.1.2.2.2 (by rw [hw]; exact fun e => hc e.symm)).1
+  stable_of fun _ _ ⟨⟨_, _, hq, _⟩, _⟩ _ _ _ => by
+    simp only [A2, WaitContract, Set.mem_ofPred_eq] at *
+    grind [hq.1]
 
 /-- Queued and waiting, the predecessor not yet told, is kept (`acq_post_swap_stable`): a thread
 not at the head has a predecessor, which does not leave before telling it, so it does not become
 the head, and only that frees its flag. -/
 theorem stable_a3 : Stable (A3 i ∩ Invar N) (Rely N i) :=
-  stable_of fun x y ⟨⟨_, _, hq, hwc⟩, _, hpr, hhd⟩ _ hy ⟨hin, hw, hks⟩ => by
-    have hny : y.queue.Nodup := hy.2.2.1
-    refine ⟨hq.1.mp hin, ?_, fun h hh => ?_⟩
-    · by_contra hc
-      have hch := hwc (by rw [hw]; exact fun e => hc e.symm)
-      obtain ⟨h, hh⟩ := exists_adj_of_not_atHead hin hch.2.1
-      exact (hhd h hh (hks h hh)).not_atHead hny hch.2.2.1
-    · have hx := QueueContract.adj_pred hq hny hh
-      rw [← hpr h hx]
-      exact hks h hx
+  stable_of fun _ _ ⟨⟨_, _, hq, _⟩, _⟩ _ hy ⟨hin, _⟩ => by
+    have := exists_adj_of_not_atHead hin
+    simp only [A3, WaitContract, Set.mem_ofPred_eq] at *
+    grind [hq.1, hy.2.2.1, Adj.not_atHead, QueueContract.adj_pred]
 
 theorem stable_a3_test (b : Bool) :
     Stable (A3 i ∩ {s | (s.prev i).isSome = b} ∩ Invar N) (Rely N i) := by
   rintro ⟨x, y⟩ hr ⟨⟨ha, hb⟩, hx⟩
-  obtain ⟨ha', hy⟩ := stable_a3 _ hr ⟨ha, hx⟩
-  refine ⟨⟨ha', ?_⟩, hy⟩
-  change (y.prev i).isSome = b
-  rw [hr.1.1.1]
-  exact hb
+  have := stable_a3 _ hr ⟨ha, hx⟩
+  have := hr.1.1.1
+  simp_all
 
 /-- Queued, the predecessor told (`acq_post_set_knows_succ_stable`). -/
 theorem stable_a4 : Stable (A4 i ∩ Invar N) (Rely N i) :=
-  stable_of fun x y ⟨⟨hp, _, hq, _⟩, _, hpr, _⟩ _ hy ⟨hin, hpn, hks⟩ =>
-    ⟨hq.1.mp hin, by rw [hp]; exact hpn, fun h hh => by
-      have hx := QueueContract.adj_pred hq hy.2.2.1 hh
-      rw [← hpr h hx]
-      exact hks h hx⟩
+  stable_of fun _ _ ⟨⟨_, _, hq, _⟩, _⟩ _ hy _ => by
+    simp only [A4, Set.mem_ofPred_eq] at *
+    grind [hq.1, hy.2.2.1, QueueContract.adj_pred]
 
 /-- At the head (`at_head_stable`). -/
 theorem stable_held : Stable (Held i ∩ Invar N) (Rely N i) :=
@@ -295,29 +281,23 @@ theorem stable_r1 : Stable (R1 i ∩ Invar N) (Rely N i) :=
 
 /-- After the compare-and-swap (`cas_post_stable`): others keep a thread's successor. -/
 theorem stable_casPost : Stable (CasPost i ∩ Invar N) (Rely N i) :=
-  stable_of fun x _ ⟨⟨_, hc, hq, _⟩, _⟩ hx _ ⟨h₁, h₂⟩ => by
-    refine ⟨fun h => ?_, fun h => ?_⟩
-    · exact fun hy => h₁ (by rw [← hc]; exact h) (hq.1.mpr hy)
-    · obtain ⟨hh, j, hj⟩ := h₂ (by rw [← hc]; exact h)
-      exact ⟨QueueContract.atHead hq hh, j, QueueContract.adj_succ hq hx.2.2.1 hj⟩
+  stable_of fun _ _ ⟨⟨_, hc, hq, _⟩, _⟩ hx _ ⟨h₁, h₂⟩ => ⟨by grind [hq.1], fun h => by
+    obtain ⟨hh, j, hj⟩ := h₂ (hc ▸ h)
+    exact ⟨hq.atHead hh, j, hq.adj_succ hx.2.2.1 hj⟩⟩
 
 theorem stable_casPost_test (b : Bool) :
     Stable (CasPost i ∩ {s | (!s.casResult i) = b} ∩ Invar N) (Rely N i) := by
   rintro ⟨x, y⟩ hr ⟨⟨ha, hb⟩, hx⟩
-  obtain ⟨ha', hy⟩ := stable_casPost _ hr ⟨ha, hx⟩
-  refine ⟨⟨ha', ?_⟩, hy⟩
-  change (!y.casResult i) = b
-  rw [hr.1.1.2.1]
-  exact hb
+  have := stable_casPost _ hr ⟨ha, hx⟩
+  have := hr.1.1.2.1
+  simp_all
 
 theorem stable_r2 : Stable (R2 i ∩ Invar N) (Rely N i) := by
   rintro ⟨x, y⟩ hr ⟨⟨hc, hcas, hks⟩, hx⟩
-  obtain ⟨hc', hy⟩ := stable_casPost _ hr ⟨hc, hx⟩
-  refine ⟨⟨hc', by rw [hr.1.1.2.1]; exact hcas, ?_⟩, hy⟩
-  by_contra hne
-  have := (hr.1.2.1 (by rw [hks]; exact fun e => hne e.symm)).2.2
-  rw [hks] at this
-  exact Bool.noConfusion this
+  have := stable_casPost _ hr ⟨hc, hx⟩
+  have := hr.1.2.1
+  have := hr.1.1.2.1
+  simp_all [R2]
 
 /-! ### The steps -/
 
@@ -337,38 +317,34 @@ theorem handOver_of {s : St} {j : ℕ} {t : List ℕ} (hq : s.queue.tail = j :: 
 
 variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set St)] [SyncSteps C St]
 
+/-- An atomic step from `P` to `Q`: it keeps the invariant, establishes `Q`, and keeps to the
+guarantee. -/
+theorem step_rg {P Q : Set St} {f : St → St} (hP : Stable (P ∩ Invar N) (Rely N i))
+    (hQ : Stable (Q ∩ Invar N) (Rely N i)) (hinv : ∀ s ∈ P ∩ Invar N, f s ∈ Invar N)
+    (hpost : ∀ s ∈ P ∩ Invar N, f s ∈ Q)
+    (hguar : ∀ s ∈ P ∩ Invar N, (s, f s) ∈ GuarRaw i) :
+    Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (P ∩ Invar N)
+      (Comp.update f : Comp C Unit) (fun _ => true) fun _ => Q ∩ Invar N :=
+  Comp.FTripleS.update (diagonal_le_guar N i) hP hQ hinv hpost fun s hs =>
+    Or.inr ⟨hs.2, hinv s hs, hguar s hs⟩
+
 /-- `knows_succ[i] := False` (`mcs0_acq_ln1`). -/
 theorem acq1 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Out i ∩ Invar N)
       (Comp.update (clearKnows i) : Comp C Unit) (fun _ => true) fun _ => A1 i ∩ Invar N := by
-  have hinv : ∀ s ∈ Out i ∩ Invar N, clearKnows i s ∈ Invar N := by
-    rintro s ⟨hn, hP, hL, hQ⟩
-    refine ⟨hP, fun l hl => ?_, hQ⟩
-    change Function.update s.knowsSucc i false l = false
-    rw [Function.update_apply]
-    split_ifs with h
-    · rfl
-    · exact hL l hl
-  refine Comp.FTripleS.update (diagonal_le_guar N i) stable_out stable_a1 hinv
-    (fun s ⟨hn, _⟩ => ⟨hn, Function.update_self ..⟩) fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
-  refine ⟨fun j hj => contract_same rfl rfl rfl rfl, fun _ => ⟨hs.1, Function.update_self ..⟩,
-    fun h hh hne => (hne (Function.update_of_ne hh _ _)).elim, fun _ hj _ => hj⟩
+  refine step_rg stable_out stable_a1 ?_ ?_ ?_ <;>
+  · simp only [Out, A1, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract, WaitContract,
+      clearKnows, Set.mem_inter_iff, Set.mem_ofPred_eq, Function.update_apply]
+    grind
 
 /-- `wait[i] := True` (`mcs0_acq_ln2`). -/
 theorem acq2 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (A1 i ∩ Invar N)
       (Comp.update (setWait i) : Comp C Unit) (fun _ => true) fun _ => A2 i ∩ Invar N := by
-  have hinv : ∀ s ∈ A1 i ∩ Invar N, setWait i s ∈ Invar N := by
-    rintro s ⟨⟨hn, _⟩, hP, hL, hQ⟩
-    refine ⟨fun k => ⟨(hP k).1, fun hk => ?_⟩, hL, hQ⟩
-    have hki : k ≠ i := fun e => hn (e ▸ hk)
-    have := (hP k).2 hk
-    simpa only [setWait, Function.update_of_ne hki] using this
-  refine Comp.FTripleS.update (diagonal_le_guar N i) stable_a1 stable_a2 hinv
-    (fun s ⟨⟨hn, hk⟩, _⟩ => ⟨hn, hk, Function.update_self ..⟩)
-    fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
-  exact ⟨fun j hj => contract_same rfl rfl rfl (Function.update_of_ne hj _ _),
-    fun h => (h rfl).elim, fun _ _ hne => (hne rfl).elim, fun _ hj _ => hj⟩
+  refine step_rg stable_a1 stable_a2 ?_ ?_ ?_ <;>
+  · simp only [A1, A2, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract, WaitContract,
+      setWait, Set.mem_inter_iff, Set.mem_ofPred_eq, Function.update_apply]
+    grind
 
 theorem atHead_append {k i : ℕ} {q : List ℕ} (hq : q ≠ []) :
     AtHead k (q ++ [i]) ↔ AtHead k q := by
@@ -378,118 +354,35 @@ theorem atHead_append {k i : ℕ} {q : List ℕ} (hq : q ≠ []) :
 theorem acq3 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (A2 i ∩ Invar N)
       (Comp.update (swap i) : Comp C Unit) (fun _ => true) fun _ => A3 i ∩ Invar N := by
-  have hlast : ∀ s ∈ A2 i ∩ Invar N, s.queue.getLast? ≠ some i :=
-    fun s ⟨⟨hn, _⟩, _⟩ hl => hn (List.mem_of_getLast? hl)
-  have hinv : ∀ s ∈ A2 i ∩ Invar N, swap i s ∈ Invar N := by
-    rintro s hs
-    obtain ⟨⟨hn, hks, hw⟩, hP, hL, hnd, hlt⟩ := hs
-    refine ⟨fun k => ⟨?_, fun hk => ?_⟩, fun l hl => ?_, ?_, ?_⟩
-    · change Function.update s.prev i s.queue.getLast? k ≠ some k
-      rw [Function.update_apply]
-      split_ifs with hki
-      · subst hki; exact hlast s ⟨⟨hn, hks, hw⟩, hP, hL, hnd, hlt⟩
-      · exact (hP k).1
-    · change k ∈ s.queue ++ [i] at hk
-      change (Function.update s.prev i s.queue.getLast? k = none → AtHead k (s.queue ++ [i])) ∧
-        (Function.update s.prev i s.queue.getLast? k ≠ none ↔
-          (s.wait k = true ↔ ¬AtHead k (s.queue ++ [i]))) ∧
-        ∀ h, Adj h k (s.queue ++ [i]) → Function.update s.prev i s.queue.getLast? k = some h
-      by_cases hki : k = i
-      · subst hki
-        rw [Function.update_self]
-        refine ⟨fun he => ?_, ?_, fun h hh => ?_⟩
-        · rw [List.getLast?_eq_none_iff.mp he]; rfl
-        · rw [hw]
-          rcases hq : s.queue with _ | ⟨a, t⟩
-          · simp [AtHead]
-          · have hne : s.queue ≠ [] := by simp [hq]
-            rw [← hq, atHead_append hne]
-            simp only [ne_eq, true_iff]
-            exact ⟨fun _ hh => hn (by obtain ⟨u, hu⟩ := atHead_iff.mp hh; rw [hu]; simp),
-              fun _ he => hne (List.getLast?_eq_none_iff.mp he)⟩
-        · rcases adj_append hh with hh | ⟨hl, -⟩
-          · exact absurd hh.mem.2 hn
-          · exact hl
-      · have hkq : k ∈ s.queue := by simpa [hki] using hk
-        have hne : s.queue ≠ [] := List.ne_nil_of_mem hkq
-        rw [Function.update_of_ne hki, atHead_append hne]
-        obtain ⟨h₁, h₂, h₃⟩ := (hP k).2 hkq
-        refine ⟨h₁, h₂, fun h hh => ?_⟩
-        rcases adj_append hh with hh | ⟨-, rfl⟩
-        · exact h₃ h hh
-        · exact absurd rfl hki
-    · change (s.queue ++ [i]).getLast? = some l at hl
-      rw [List.getLast?_append, List.getLast?_singleton, Option.some_or] at hl
-      obtain rfl := Option.some_inj.mp hl
-      exact hks
-    · change (s.queue ++ [i]).Nodup
-      rw [List.nodup_append]
-      exact ⟨hnd, List.nodup_singleton _,
-        by simpa using fun (a : ℕ) (ha : a ∈ s.queue) (e : a = i) => hn (e ▸ ha)⟩
-    · intro k hk
-      rcases List.mem_append.mp hk with hk | hk
-      · exact hlt k hk
-      · rw [List.mem_singleton.mp hk]; exact hi
-  refine Comp.FTripleS.update (diagonal_le_guar N i) stable_a2 stable_a3 hinv ?_
-    fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
-  · rintro s ⟨⟨hn, hks, hw⟩, hP, hL, hQ⟩
-    refine ⟨List.mem_append_right _ (List.mem_singleton_self _), hw, fun h hh => ?_⟩
-    rcases adj_append hh with hh | ⟨hl, -⟩
-    · exact absurd hh.mem.2 hn
-    · exact hL h hl
-  · obtain ⟨⟨hn, _, _⟩, _⟩ := hs
-    refine ⟨fun j hj => ⟨Function.update_of_ne hj _ _, rfl, QueueContract.enq hj,
-      fun h => (h rfl).elim⟩, fun h => (h rfl).elim, fun _ _ hne => (hne rfl).elim,
-      fun j hj => absurd hj.mem.1 hn⟩
+  refine step_rg stable_a2 stable_a3 ?_ ?_ ?_ <;>
+  · simp only [A2, A3, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract, WaitContract,
+      swap, Set.mem_inter_iff, Set.mem_ofPred_eq, Function.update_apply, List.mem_append,
+      List.mem_singleton, List.nodup_append, List.nodup_singleton, List.getLast?_concat,
+      atHead_append_iff]
+    grind only [adj_append, → Adj.mem, AtHead.mem, List.mem_of_getLast?, QueueContract.enq,
+      = List.getLast?_eq_none_iff]
 
 /-- A queued thread that recorded a predecessor and still waits has that predecessor. -/
 theorem adj_prev {s : St} (hs : s ∈ A3 i ∩ Invar N) {h : ℕ} (hp : s.prev i = some h) :
     Adj h i s.queue := by
   obtain ⟨⟨hin, hw, _⟩, hP, _⟩ := hs
-  obtain ⟨-, h₂, h₃⟩ := (hP i).2 hin
-  have hnh : ¬AtHead i s.queue := ((h₂.mp (by rw [hp]; exact Option.some_ne_none _)).mp hw)
-  obtain ⟨h', hh'⟩ := exists_adj_of_not_atHead hin hnh
-  rw [hp] at h₃
-  obtain rfl := Option.some_inj.mp (h₃ h' hh')
-  exact hh'
+  have := exists_adj_of_not_atHead hin
+  have := (hP i).2 hin
+  grind
 
 /-- `knows_succ[prev[i]] := True` (`mcs0_acq_ln5`). -/
 theorem acq4 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i)
       (A3 i ∩ {s | (s.prev i).isSome = true} ∩ Invar N) (Comp.update (tellPrev i) : Comp C Unit)
       (fun _ => true) fun _ => A4 i ∩ Invar N := by
-  have key : ∀ s ∈ A3 i ∩ {s | (s.prev i).isSome = true} ∩ Invar N,
-      ∃ h, s.prev i = some h ∧ Adj h i s.queue := fun s ⟨⟨ha, hb⟩, hI⟩ => by
+  refine step_rg (stable_a3_test true) stable_a4 ?_ ?_ ?_ <;>
+  · rintro s ⟨⟨ha, hb⟩, hI⟩
     obtain ⟨h, hp⟩ := Option.isSome_iff_exists.mp hb
-    exact ⟨h, hp, adj_prev ⟨ha, hI⟩ hp⟩
-  have hinv : ∀ s ∈ A3 i ∩ {s | (s.prev i).isSome = true} ∩ Invar N, tellPrev i s ∈ Invar N := by
-    intro s hs
-    obtain ⟨h, hp, hh⟩ := key s hs
-    obtain ⟨_, hP, hL, hQ⟩ := hs
+    have hh := adj_prev ⟨ha, hI⟩ hp
     rw [tellPrev_of hp]
-    refine ⟨hP, fun l hl => ?_, hQ⟩
-    change Function.update s.knowsSucc h true l = false
-    rw [Function.update_of_ne (by rintro rfl; exact hh.not_last hQ.1 hl)]
-    exact hL l hl
-  refine Comp.FTripleS.update (diagonal_le_guar N i) (stable_a3_test true) stable_a4 hinv ?_
-    fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
-  · intro s hs
-    obtain ⟨h, hp, hh⟩ := key s hs
-    obtain ⟨⟨⟨hin, _, _⟩, _⟩, _, _, hQ⟩ := hs
-    rw [tellPrev_of hp]
-    exact ⟨hin, by rw [hp]; exact Option.some_ne_none _, fun h' hh' => by
-      rw [hh'.unique_left hQ.1 hh]; exact Function.update_self ..⟩
-  · obtain ⟨h, hp, hh⟩ := key s hs
-    obtain ⟨⟨⟨hin, _, hks⟩, _⟩, hP, _, hQ⟩ := hs
-    have hhi : h ≠ i := fun e => (hP i).1 (e ▸ hp)
-    rw [tellPrev_of hp]
-    refine ⟨fun j _ => contract_same rfl rfl rfl rfl, fun hne => ?_, fun h' _ hne => ?_,
-      fun _ hj _ => hj⟩
-    · exact (hne (Function.update_of_ne (Ne.symm hhi) _ _).symm).elim
-    · by_cases e : h' = h
-      · subst e
-        exact ⟨hks h' hh, Function.update_self .., hp, hh⟩
-      · exact (hne (Function.update_of_ne e _ _)).elim
+    simp only [A3, A4, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract, WaitContract,
+      Set.mem_ofPred_eq, Function.update_apply] at *
+    grind [Adj.unique_left, Adj.not_last]
 
 /-- Spinning until freed (`mcs0_acq_ln6`): a thread with a predecessor is freed only at the head. -/
 theorem acq5 :
@@ -523,51 +416,27 @@ theorem acquire_rg (hi : i < N) :
 /-- `aux_cas_result := False` (`mcs0_rel_ln1`). -/
 theorem rel1 :
     Comp.RGPTriple (relRTC (Rely N i)) (Guar N i) (Held i ∩ Invar N)
-      (Comp.update (clearCas i) : Comp C Unit) fun _ => R1 i ∩ Invar N :=
-  Comp.RGPTriple.of_stepping <| Comp.FTripleS.update (diagonal_le_guar N i)
-      stable_held stable_r1 (fun _ h => h.2)
-    (fun _ ⟨hh, _⟩ => ⟨hh, Function.update_self ..⟩) fun _ hs => Or.inr ⟨hs.2, hs.2,
-      fun _ hj => contract_same rfl (Function.update_of_ne hj _ _) rfl rfl,
-      fun h => (h rfl).elim, fun _ _ hne => (hne rfl).elim, fun _ hj _ => hj⟩
+      (Comp.update (clearCas i) : Comp C Unit) fun _ => R1 i ∩ Invar N := by
+  refine Comp.RGPTriple.of_stepping <| step_rg stable_held stable_r1 (fun _ h => h.2) ?_ ?_ <;>
+  · simp only [Held, R1, GuarRaw, Contract, WaitContract, clearCas, Set.mem_inter_iff,
+      Set.mem_ofPred_eq, Function.update_apply]
+    grind
 
 /-- The compare-and-swap (`mcs0_rel_cas`): the last thread empties the queue. -/
 theorem rel2 :
     Comp.RGPTriple (relRTC (Rely N i)) (Guar N i) (R1 i ∩ Invar N)
       (Comp.update (cas i) : Comp C Unit) fun _ => CasPost i ∩ Invar N := by
-  have hinv : ∀ s ∈ R1 i ∩ Invar N, cas i s ∈ Invar N := by
-    rintro s ⟨_, hI⟩
-    unfold cas
-    split_ifs
-    · exact ⟨fun k => ⟨(hI.1 k).1, fun hk => absurd hk List.not_mem_nil⟩,
-        fun l hl => by simp at hl, List.nodup_nil, fun k hk => absurd hk List.not_mem_nil⟩
-    · exact hI
-  refine Comp.RGPTriple.of_stepping <| Comp.FTripleS.update (diagonal_le_guar N i)
-      stable_r1 stable_casPost hinv ?_ ?_
+  refine Comp.RGPTriple.of_stepping <| step_rg stable_r1 stable_casPost ?_ ?_ ?_ <;>
   · rintro s ⟨⟨hh, hc⟩, hI⟩
     unfold cas
     split_ifs with hl
-    · exact ⟨fun _ => List.not_mem_nil, fun h => by simp at h⟩
-    · refine ⟨fun h => by rw [hc] at h; exact Bool.noConfusion h, fun _ => ⟨hh, ?_⟩⟩
-      obtain ⟨t, ht⟩ := atHead_iff.mp hh
-      exact exists_adj_of_not_last (by rw [ht]; exact List.mem_cons_self ..) hl
-  · intro s hs
-    by_cases hl : s.queue.getLast? = some i
-    · obtain ⟨⟨hh, _⟩, hI⟩ := hs
-      have hq := eq_singleton_of_last hI.2.2.1 hh hl
-      have he :
-          cas i s = { s with casResult := Function.update s.casResult i true, queue := [] } := by
-        simp only [cas, hl, ↓reduceIte]
-      refine Or.inr ⟨hI, hinv s ⟨⟨hh, ‹_›⟩, hI⟩, ?_⟩
-      rw [he]
-      refine ⟨fun j hj => ⟨rfl, Function.update_of_ne hj _ _, ?_, fun h => (h rfl).elim⟩,
-        fun h => (h rfl).elim, fun _ _ hne => (hne rfl).elim, fun j hj _ => ?_⟩
-      · rw [hq]
-        exact ⟨by simp [hj], fun _ h => absurd h List.not_mem_nil⟩
-      · rw [hq] at hj
-        rcases hj with ⟨-, h⟩ | h
-        · simp at h
-        · exact h.elim
-    · exact Or.inl (by simp [cas, hl])
+    · have hq := eq_singleton_of_last hI.2.2.1 hh hl
+      simp only [CasPost, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract, WaitContract,
+        Set.mem_ofPred_eq, Function.update_apply, hq] at *
+      grind [Adj.mem, Adj.ne]
+    · have := exists_adj_of_not_last (AtHead.mem hh) hl
+      simp only [CasPost, Invar, GuarRaw, Contract, WaitContract, Set.mem_ofPred_eq] at *
+      grind
 
 /-- Spinning until told of the successor (`mcs0_rel_while`). -/
 theorem rel3 :
@@ -583,81 +452,19 @@ theorem rel4 :
       (Comp.update handOver : Comp C Unit) fun _ => Out i ∩ Invar N := by
   -- The queue is `i :: j :: t`.
   have shape : ∀ s ∈ R2 i ∩ Invar N, ∃ j t, s.queue = i :: j :: t := by
-    rintro s ⟨⟨⟨-, h₂⟩, hc, -⟩, hI⟩
+    rintro s ⟨⟨⟨-, h₂⟩, hc, -⟩, -⟩
     obtain ⟨hh, j, hj⟩ := h₂ hc
-    obtain ⟨u, hu⟩ := atHead_iff.mp hh
-    have := hj.head_tail hI.2.2.1 hh
-    rw [hu] at this
-    cases u with
-    | nil => simp at this
-    | cons b t => exact ⟨b, t, hu⟩
-  -- Every queued thread after the head waits.
-  have waits : ∀ s ∈ Invar N, ∀ k ∈ s.queue, ¬AtHead k s.queue → s.wait k = true := by
-    intro s hI k hk hnh
-    obtain ⟨h₁, h₂, -⟩ := (hI.1 k).2 hk
-    have hpn : s.prev k ≠ none := fun hn => hnh (h₁ hn)
-    exact (h₂.mp hpn).mpr hnh
-  have hinv : ∀ s ∈ R2 i ∩ Invar N, handOver s ∈ Invar N := by
-    intro s hs
-    obtain ⟨j, t, hq⟩ := shape s hs
-    have hI := hs.2
-    obtain ⟨_, hP, hL, hnd, hlt⟩ := hs
-    rw [handOver_of (by rw [hq]; rfl)]
-    rw [hq] at hnd hlt
-    have hiq : i ∉ j :: t := (List.nodup_cons.mp hnd).1
-    refine ⟨fun k => ⟨(hP k).1, fun hk => ?_⟩, fun l hl => ?_, (List.nodup_cons.mp hnd).2,
-      fun k hk => hlt k (List.mem_cons_of_mem _ hk)⟩
-    · change k ∈ j :: t at hk
-      have hki : k ≠ i := fun e => hiq (e ▸ hk)
-      have hkq : k ∈ s.queue := by rw [hq]; exact List.mem_cons_of_mem _ hk
-      have hnh : ¬AtHead k s.queue := by
-        rw [hq, atHead_iff]; rintro ⟨_, he⟩; exact hki (List.cons.inj he).1.symm
-      have hw := waits s hI k hkq hnh
-      obtain ⟨h₁, h₂, h₃⟩ := (hP k).2 hkq
-      have hpn : s.prev k ≠ none := fun hn => hnh (h₁ hn)
-      change (s.prev k = none → AtHead k (j :: t)) ∧
-        (s.prev k ≠ none ↔ (Function.update s.wait j false k = true ↔ ¬AtHead k (j :: t))) ∧
-        ∀ h, Adj h k (j :: t) → s.prev k = some h
-      refine ⟨fun hn => (hpn hn).elim, iff_of_true hpn ?_, fun h hh => h₃ h ?_⟩
-      · by_cases hkj : k = j
-        · subst hkj
-          simp [AtHead]
-        · rw [Function.update_of_ne hkj, hw]
-          simp only [true_iff, AtHead, List.head?_cons, Option.some.injEq]
-          exact fun e => hkj e.symm
-      · rw [hq]; exact Or.inr hh
-    · change (j :: t).getLast? = some l at hl
-      exact hL l (by rw [hq, List.getLast?_cons_cons]; exact hl)
-  refine Comp.RGPTriple.of_stepping <| Comp.FTripleS.update (diagonal_le_guar N i)
-      stable_r2 stable_out hinv ?_
-    fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
+    obtain ⟨_ | ⟨b, t⟩, hu⟩ := atHead_iff.mp hh
+    · simp [hu, Adj] at hj
+    · exact ⟨b, t, hu⟩
+  refine Comp.RGPTriple.of_stepping <| step_rg stable_r2 stable_out ?_ ?_ ?_ <;>
   · intro s hs
     obtain ⟨j, t, hq⟩ := shape s hs
     rw [handOver_of (by rw [hq]; rfl)]
-    have hnd := hs.2.2.2.1
-    rw [hq] at hnd
-    exact (List.nodup_cons.mp hnd).1
-  · obtain ⟨j, t, hq⟩ := shape s hs
-    obtain ⟨⟨_, _, hks⟩, hI⟩ := hs
-    have hnd := hI.2.2.1
-    rw [hq] at hnd
-    have hji : j ≠ i := fun e => (List.nodup_cons.mp hnd).1 (e ▸ List.mem_cons_self ..)
-    rw [handOver_of (by rw [hq]; rfl)]
-    refine ⟨fun l hl => ⟨rfl, rfl, ?_, fun hne => ?_⟩, fun h => (h rfl).elim,
-      fun _ _ hne => (hne rfl).elim, fun _ _ h => by rw [hks] at h; exact Bool.noConfusion h⟩
-    · change QueueContract l s.queue (j :: t)
-      have := QueueContract.tail (i := l) (xs := s.queue) (by
-        rw [hq, atHead_iff]; rintro ⟨_, he⟩; exact hl (List.cons.inj he).1.symm)
-      rw [hq] at this ⊢
-      exact this
-    · change s.wait l ≠ Function.update s.wait j false l at hne
-      by_cases hlj : l = j
-      · subst hlj
-        have hkq : l ∈ s.queue := by rw [hq]; simp
-        have hnh : ¬AtHead l s.queue := by
-          rw [hq, atHead_iff]; rintro ⟨_, he⟩; exact hl (List.cons.inj he).1.symm
-        exact ⟨hkq, hnh, by simp [AtHead], waits s hI l hkq hnh, Function.update_self ..⟩
-      · exact (hne (Function.update_of_ne hlj _ _).symm).elim
+    simp only [R2, Out, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract, WaitContract,
+      Set.mem_inter_iff, Set.mem_ofPred_eq, Function.update_apply, hq, AtHead,
+      List.nodup_cons, List.mem_cons, List.head?_cons, List.getLast?_cons_cons] at *
+    grind [Adj]
 
 /-- Releasing (`mcs0_rel_overall`): from the head, to not queued. -/
 theorem release_rg :
@@ -694,35 +501,17 @@ theorem diagonal_le_rely (k : ℕ) : Set.diagonal St ⊆ Rely N k := by
 theorem guar_le_rely {j k : ℕ} (hjk : j ≠ k) : Guar N j ⊆ Rely N k := by
   rintro ⟨x, y⟩ (h | ⟨hx, hy, hc, gk₁, gk₂, gh⟩)
   · exact diagonal_le_rely k (show x = y from h.symm)
-  have hnx : x.queue.Nodup := hx.2.2.1
-  refine ⟨⟨hc k (Ne.symm hjk), fun hne => ?_, fun h hh => ?_, fun h hh hks => ?_⟩, fun _ => hy⟩
-  · -- `knows_succ k` is set only by its successor `j`, which stays its successor.
-    obtain ⟨hf, -, -, hkj⟩ := gk₂ k (Ne.symm hjk) (fun e => hne e.symm)
-    have hkj' := QueueContract.adj_succ (hc k (Ne.symm hjk)).2.2.1 hnx hkj
-    exact ⟨hkj'.mem.1, hkj'.not_last hy.2.2.1, hf⟩
-  · -- `k`'s predecessor's `knows_succ` is not `j`'s to change.
-    by_contra hne
-    by_cases hhj : h = j
-    · subst hhj
-      exact (gk₁ hne).1 hh.mem.1
-    · obtain ⟨-, -, -, hhj'⟩ := gk₂ h hhj (fun e => hne e.symm)
-      exact hjk (hhj'.unique_right hnx hh)
-  · -- A predecessor that does not know of `k` stays: `j` by its guarantee, others by contract.
-    by_cases hhj : h = j
-    · subst hhj
-      exact gh k hh hks
-    · exact QueueContract.adj_succ (hc h hhj).2.2.1 hnx hh
+  -- Threads other than `j` keep their successors, by contract.
+  have hs : ∀ l, l ≠ j → ∀ m, Adj l m x.queue → Adj l m y.queue :=
+    fun l hl _ => (hc l hl).2.2.1.adj_succ hx.2.2.1
+  refine ⟨⟨hc k (Ne.symm hjk), ?_⟩, fun _ => hy⟩
+  grind [Adj.not_last, Adj.unique_right, → Adj.mem, hx.2.2.1, hy.2.2.1]
 
 /-- The start establishes the invariant, and every thread starts not queued. -/
 theorem init_pre (s : St) (hs : s ∈ Init) : ∀ j < N, s ∈ Out j ∩ Invar N := by
   obtain ⟨hq, hp⟩ := hs
   intro j _
-  refine ⟨by simp [Out, hq],
-    fun k => ⟨by rw [hp]; exact (Option.some_ne_none k).symm, fun hk => ?_⟩,
-    fun l hl => ?_, by simp [hq], by simp [hq]⟩
-  · rw [hq] at hk; exact absurd hk List.not_mem_nil
-  · change s.queue.getLast? = some l at hl
-    simp [hq] at hl
+  simp [Out, Invar, InvPrev, InvLast, InvQueue, hq, hp]
 
 /-- **The intermediate MCS lock** (`mcs0_global`): `N` threads, each acquiring and releasing
 forever, from the start, with nothing else running, keep to their guarantees; none ever ends. -/
@@ -1040,12 +829,9 @@ theorem kept_succOk (hx : x.queue.Nodup) (h : SuccOk x i) : SuccOk y i := by
     exact kept_succ_adj hr hx (h j hj)
 
 theorem kept_succLink (h : SuccLink x i) : SuccLink y i := by
-  intro hn
-  rw [hr.1.2.1] at hn ⊢
-  rw [h hn]
-  by_contra hne
-  have := (hr.2.1 (fun e => hne e.symm)).2.2
-  exact hn (by rw [h hn, this])
+  have := hr.1.2.1
+  have := hr.2.1
+  grind [SuccLink]
 
 theorem kept_knows (h : Knows x i) : Knows y i :=
   ⟨by rw [hr.1.2.1]; exact h.1, kept_succLink hr (fun _ => h.2) (by rw [hr.1.2.1]; exact h.1)⟩
@@ -1068,14 +854,9 @@ theorem stable_postSwap : Stable (PostSwap i ∩ Invar N) (Rely N i) :=
   stable_of fun x y hr _ hy ⟨hin, hw, hks⟩ => by
     obtain ⟨⟨_, _, _, _, hq, hwc⟩, _, hpr, hhd⟩ := hr
     have hny : y.queue.Nodup := hy.2.2.1.1
-    refine ⟨hq.1.mp hin, ?_, fun h hh => ?_⟩
-    · by_contra hc
-      have hch := hwc (by rw [hw]; exact fun e => hc e.symm)
-      obtain ⟨h, hh⟩ := exists_adj_of_not_atHead hin hch.2.1
-      exact (hhd h hh (hks h hh)).not_atHead hny hch.2.2.1
-    · have hx := QueueContract.adj_pred hq hny hh
-      rw [← hpr h hx]
-      exact hks h hx
+    have := fun h (hh : Adj h i y.queue) => QueueContract.adj_pred hq hny hh
+    refine ⟨hq.1.mp hin, ?_, fun h hh => ?_⟩ <;>
+    grind [WaitContract, exists_adj_of_not_atHead, Adj.not_atHead]
 
 theorem stable_postSwap_test (b : Bool) :
     Stable (PostSwap i ∩ {s | (s.prev i).isSome = b} ∩ Invar N) (Rely N i) :=
@@ -1172,120 +953,60 @@ theorem contract_same {j : ℕ} {s t : St} (hp : t.prev j = s.prev j) (hs : t.su
 
 variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set St)] [SyncSteps C St]
 
+/-- An atomic step's triple, from the invariant kept, the postcondition and the guarantee. -/
+theorem step_rg {P Q : Set St} {f : St → St} (hP : Stable (P ∩ Invar N) (Rely N i))
+    (hQ : Stable (Q ∩ Invar N) (Rely N i)) (hinv : ∀ s ∈ P ∩ Invar N, f s ∈ Invar N)
+    (hpost : ∀ s ∈ P ∩ Invar N, f s ∈ Q)
+    (hguar : ∀ s ∈ P ∩ Invar N, (s, f s) ∈ GuarRaw i) :
+    Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (P ∩ Invar N)
+      (Comp.update f : Comp C Unit) (fun _ => true) fun _ => Q ∩ Invar N :=
+  Comp.FTripleS.update (diagonal_le_guar N i) hP hQ hinv hpost fun s hs =>
+    Or.inr ⟨hs.2, hinv s hs, hguar s hs⟩
+
 /-- `myptr@i→wait := True` (`acq_init_1`). -/
 theorem acq1 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Out i ∩ Invar N)
       (Comp.update (markWaiting i) : Comp C Unit) (fun _ => true) fun _ => B1 i ∩ Invar N := by
-  have hinv : ∀ s ∈ Out i ∩ Invar N, markWaiting i s ∈ Invar N := by
-    rintro s ⟨hn, hP, hL, hQ, hT, hN, hPtr⟩
-    refine ⟨fun k hk => ?_, fun l hl => ?_, hQ, hT, fun k hk => ?_, hPtr⟩
-    · rw [show (markWaiting i s).mynode k = s.mynode k from
-        mynode_setNode_ne hPtr (fun e => hn (e ▸ hk))]
-      exact hP k hk
-    · rw [markWaiting, next_setWait]; exact hL l hl
-    · rw [markWaiting, next_setWait]; exact hN k hk
-  refine Comp.FTripleS.update (diagonal_le_guar N i) stable_out stable_b1 hinv
-    (fun s ⟨hn, _⟩ => ⟨hn, by rw [markWaiting, mynode_setNode_self]⟩)
-    fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
-  refine ⟨fun j hj => contract_same rfl rfl rfl rfl rfl ?_, fun h => ?_, fun h _ hne => ?_,
-    fun _ hj _ => hj⟩
-  · rw [markWaiting, mynode_setNode_ne hs.2.2.2.2.2.2 hj]
-  · exact (h (by rw [markWaiting, next_setWait])).elim
-  · exact (hne (by rw [markWaiting, next_setWait])).elim
+  -- Each obligation, unfolded: `myptr` being injective, the write is to `i`'s node alone.
+  refine step_rg stable_out stable_b1 ?_ ?_ ?_ <;>
+  · rintro s ⟨hs, hI⟩
+    have hPtr : Function.Injective s.myptr := hI.2.2.2.2.2
+    simp only [Out, B1, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext, InvPtr, GuarRaw,
+      Contract, WaitContract, markWaiting, setNode, St.mynode, Set.mem_ofPred_eq,
+      Function.update_apply, apply_ite Node.next, apply_ite Node.wait, hPtr.eq_iff, hPtr,
+      and_true] at hs hI ⊢
+    grind -lia (splits := 30)
 
 /-- `myptr@i→next_node := Null` (`acq_init_2`). -/
 theorem acq2 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (B1 i ∩ Invar N)
       (Comp.update (clearNext i) : Comp C Unit) (fun _ => true) fun _ => PreSwap i ∩ Invar N := by
-  have hinv : ∀ s ∈ B1 i ∩ Invar N, clearNext i s ∈ Invar N := by
-    rintro s ⟨⟨hn, _⟩, hP, hL, hQ, hT, hN, hPtr⟩
-    refine ⟨fun k hk => ?_, fun l hl => ?_, hQ, hT, fun k hk => ?_, hPtr⟩
-    · have := hP k hk
-      simp only [clearNext, wait_setNext] at this ⊢
-      exact this
-    · rw [show (clearNext i s).mynode l = s.mynode l from mynode_setNode_ne hPtr
-        (fun e => hn (e ▸ List.mem_of_getLast? hl))]
-      exact hL l hl
-    · rw [show (clearNext i s).mynode k = s.mynode k from
-        mynode_setNode_ne hPtr (fun e => hn (e ▸ hk))]
-      exact hN k hk
-  refine Comp.FTripleS.update (diagonal_le_guar N i) stable_b1 stable_preSwap hinv
-    (fun s ⟨⟨hn, hw⟩, _⟩ => ⟨hn, by rw [clearNext, wait_setNext]; exact hw,
-      by rw [clearNext, mynode_setNode_self]⟩)
-    fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
-  have hPtr := hs.2.2.2.2.2.2
-  refine ⟨fun j _ => contract_same rfl rfl rfl rfl rfl (by rw [clearNext, wait_setNext]),
-    fun _ => ⟨hs.1.1, by rw [clearNext, mynode_setNode_self]⟩, fun h hh hne => ?_,
-    fun j hj => absurd hj.mem.1 hs.1.1⟩
-  exact (hne (by rw [clearNext, mynode_setNode_ne hPtr hh])).elim
+  refine step_rg stable_b1 stable_preSwap ?_ ?_ ?_ <;>
+  · rintro s ⟨hs, hI⟩
+    have hPtr : Function.Injective s.myptr := hI.2.2.2.2.2
+    simp only [B1, PreSwap, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext, InvPtr, GuarRaw,
+      Contract, WaitContract, clearNext, setNode, St.mynode, Set.mem_ofPred_eq,
+      Function.update_apply, apply_ite Node.next, apply_ite Node.wait, hPtr.eq_iff, hPtr,
+      and_true] at hs hI ⊢
+    grind -lia (splits := 30) [Adj.mem, List.mem_of_getLast?]
+
+theorem in_of_atHead {xs : List ℕ} (h : AtHead i xs) : i ∈ xs := by
+  obtain ⟨t, rfl⟩ := atHead_iff.mp h
+  exact List.mem_cons_self ..
 
 /-- Joining the queue (`acq_swap`): the old tail is the predecessor's node. -/
 theorem acq3 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (PreSwap i ∩ Invar N)
       (Comp.update (swap i) : Comp C Unit) (fun _ => true) fun _ => PostSwap i ∩ Invar N := by
-  have hinv : ∀ s ∈ PreSwap i ∩ Invar N, swap i s ∈ Invar N := by
-    rintro s ⟨⟨hn, hw, hnx⟩, hP, hL, ⟨hnd, hlt⟩, hT, hN, hPtr⟩
-    refine ⟨fun k hk => ?_, fun l hl => ?_, ⟨?_, ?_⟩, ?_, fun k hk => ?_, hPtr⟩
-    · change k ∈ s.queue ++ [i] at hk
-      change (Function.update s.prev i s.tail k = none → AtHead k (s.queue ++ [i])) ∧
-        (Function.update s.prev i s.tail k ≠ none →
-          ((s.mynode k).wait = true ↔ ¬AtHead k (s.queue ++ [i]))) ∧
-        ∀ h, Adj h k (s.queue ++ [i]) → Function.update s.prev i s.tail k = some (s.myptr h)
-      by_cases hki : k = i
-      · subst hki
-        rw [Function.update_self, hT]
-        refine ⟨fun he => ?_, fun hne => ?_, fun h hh => ?_⟩
-        · rw [List.getLast?_eq_none_iff.mp (Option.map_eq_none_iff.mp he)]; rfl
-        · have hq : s.queue ≠ [] := fun e => hne (by rw [e]; rfl)
-          rw [hw, V0.atHead_append hq]
-          simp only [true_iff]
-          intro hh
-          obtain ⟨u, hu⟩ := atHead_iff.mp hh
-          exact hn (by rw [hu]; simp)
-        · rcases adj_append hh with hh | ⟨hl, -⟩
-          · exact absurd hh.mem.2 hn
-          · rw [hl]; rfl
-      · have hkq : k ∈ s.queue := by simpa [hki] using hk
-        have hne : s.queue ≠ [] := List.ne_nil_of_mem hkq
-        rw [Function.update_of_ne hki, V0.atHead_append hne]
-        obtain ⟨h₁, h₂, h₃⟩ := hP k hkq
-        refine ⟨h₁, h₂, fun h hh => ?_⟩
-        rcases adj_append hh with hh | ⟨-, rfl⟩
-        · exact h₃ h hh
-        · exact absurd rfl hki
-    · change (s.queue ++ [i]).getLast? = some l at hl
-      rw [List.getLast?_append, List.getLast?_singleton, Option.some_or] at hl
-      obtain rfl := Option.some_inj.mp hl
-      exact hnx
-    · change (s.queue ++ [i]).Nodup
-      rw [List.nodup_append]
-      exact ⟨hnd, List.nodup_singleton _,
-        by simpa using fun (a : ℕ) (ha : a ∈ s.queue) (e : a = i) => hn (e ▸ ha)⟩
-    · intro k hk
-      rcases List.mem_append.mp hk with hk | hk
-      · exact hlt k hk
-      · rw [List.mem_singleton.mp hk]; exact hi
-    · change some (s.myptr i) = (s.queue ++ [i]).getLast?.map s.myptr
-      simp
-    · change k ∈ s.queue ++ [i] at hk
-      change (s.mynode k).next = none ∨
-        ∃ j, (s.mynode k).next = some (s.myptr j) ∧ Adj k j (s.queue ++ [i])
-      rcases List.mem_append.mp hk with hk | hk
-      · rcases hN k hk with h | ⟨j, hj, hadj⟩
-        · exact Or.inl h
-        · exact Or.inr ⟨j, hj, hadj.append⟩
-      · rw [List.mem_singleton.mp hk]; exact Or.inl hnx
-  refine Comp.FTripleS.update (diagonal_le_guar N i) stable_preSwap stable_postSwap hinv ?_
-    fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
-  · rintro s ⟨⟨hn, hw, _⟩, _, hL, _⟩
-    refine ⟨List.mem_append_right _ (List.mem_singleton_self _), hw, fun h hh => ?_⟩
-    rcases adj_append hh with hh | ⟨hl, -⟩
-    · exact absurd hh.mem.2 hn
-    · exact hL h hl
-  · obtain ⟨⟨hn, _, _⟩, _⟩ := hs
-    exact ⟨fun j hj => ⟨Function.update_of_ne hj _ _, rfl, rfl, rfl, QueueContract.enq hj,
-      fun h => (h rfl).elim⟩, fun h => (h rfl).elim, fun _ _ hne => (hne rfl).elim,
-      fun j hj => absurd hj.mem.1 hn⟩
+  refine step_rg stable_preSwap stable_postSwap ?_ ?_ ?_ <;>
+  · rintro s ⟨hs, hI⟩
+    have hPtr : Function.Injective s.myptr := hI.2.2.2.2.2
+    simp only [PreSwap, PostSwap, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext, InvPtr,
+      GuarRaw, Contract, WaitContract, swap, St.mynode, Set.mem_ofPred_eq,
+      Function.update_apply, atHead_append_iff, adj_append_iff, hPtr,
+      List.mem_append, List.mem_singleton, List.nodup_append, List.nodup_singleton,
+      List.getLast?_concat, Option.map_some, and_true] at hs hI ⊢
+    grind -lia (splits := 30) [Adj.mem, in_of_atHead, List.getLast?_eq_none_iff]
 
 theorem linkPrev_of {s : St} {a : ℕ} (hp : s.prev i = some a) :
     linkPrev i s = setNode a (fun n => { n with next := some (s.myptr i) }) s := by
@@ -1296,10 +1017,7 @@ theorem adj_prev {s : St} (hs : s ∈ PostSwap i ∩ Invar N) {a : ℕ} (hp : s.
     ∃ h, a = s.myptr h ∧ Adj h i s.queue := by
   obtain ⟨⟨hin, hw, _⟩, hP, _⟩ := hs
   obtain ⟨-, h₂, h₃⟩ := hP i hin
-  have hnh : ¬AtHead i s.queue := (h₂ (by rw [hp]; exact Option.some_ne_none _)).mp hw
-  obtain ⟨h, hh⟩ := exists_adj_of_not_atHead hin hnh
-  rw [h₃ h hh] at hp
-  exact ⟨h, (Option.some_inj.mp hp).symm, hh⟩
+  grind [exists_adj_of_not_atHead]
 
 /-- Pointing the predecessor's node here (`acq_if_1`). -/
 theorem acq4 :
@@ -1307,51 +1025,19 @@ theorem acq4 :
       (PostSwap i ∩ {s | (s.prev i).isSome = true} ∩ Invar N)
           (Comp.update (linkPrev i) : Comp C Unit)
       (fun _ => true) fun _ => PreLoop i ∩ Invar N := by
-  have key : ∀ s ∈ PostSwap i ∩ {s | (s.prev i).isSome = true} ∩ Invar N,
-      ∃ h, s.prev i = some (s.myptr h) ∧ Adj h i s.queue := fun s ⟨⟨ha, hb⟩, hI⟩ => by
+  refine step_rg (stable_postSwap_test true) stable_preLoop ?_ ?_ ?_ <;>
+  · rintro s ⟨⟨hs, hb⟩, hI⟩
     obtain ⟨a, hp⟩ := Option.isSome_iff_exists.mp hb
-    obtain ⟨h, rfl, hh⟩ := adj_prev ⟨ha, hI⟩ hp
-    exact ⟨h, hp, hh⟩
-  have hinv : ∀ s ∈ PostSwap i ∩ {s | (s.prev i).isSome = true} ∩ Invar N,
-      linkPrev i s ∈ Invar N := by
-    intro s hs
-    obtain ⟨h, hp, hh⟩ := key s hs
-    obtain ⟨_, hP, hL, hQ, hT, hN, hPtr⟩ := hs
-    rw [linkPrev_of hp]
-    refine ⟨fun k hk => ?_, fun l hl => ?_, hQ, hT, fun k hk => ?_, hPtr⟩
-    · have := hP k hk
-      simp only [wait_setNext] at this ⊢
-      exact this
-    · rw [show (setNode (s.myptr h) _ s).mynode l = s.mynode l from mynode_setNode_ne hPtr
-        (by rintro rfl; exact hh.not_last hQ.1 hl)]
-      exact hL l hl
-    · by_cases hkh : k = h
-      · subst hkh
-        exact Or.inr ⟨i, by rw [mynode_setNode_self]; rfl, hh⟩
-      · rw [show (setNode (s.myptr h) _ s).mynode k = s.mynode k from mynode_setNode_ne hPtr hkh]
-        exact hN k hk
-  refine Comp.FTripleS.update (diagonal_le_guar N i)
-      (stable_postSwap_test true) stable_preLoop hinv ?_
-    fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
-  · intro s hs
-    obtain ⟨h, hp, hh⟩ := key s hs
-    obtain ⟨⟨⟨hin, _, _⟩, _⟩, _, _, hQ, _, _, hPtr⟩ := hs
-    rw [linkPrev_of hp]
-    refine ⟨hin, fun h' hh' => ?_, by
-      change s.prev i ≠ none; rw [hp]; exact Option.some_ne_none _⟩
-    rw [hh'.unique_left hQ.1 hh, mynode_setNode_self]
-    exact Option.some_ne_none _
-  · obtain ⟨h, hp, hh⟩ := key s hs
-    obtain ⟨⟨⟨hin, _, hks⟩, _⟩, _, _, hQ, _, _, hPtr⟩ := hs
-    have hhi : h ≠ i := hh.ne hQ.1
-    rw [linkPrev_of hp]
-    refine ⟨fun j _ => contract_same rfl rfl rfl rfl rfl (by rw [wait_setNext]),
-      fun hne => (hne (by rw [mynode_setNode_ne hPtr (Ne.symm hhi)])).elim,
-      fun h' _ hne => ?_, fun _ hj _ => hj⟩
-    by_cases e : h' = h
-    · subst e
-      refine ⟨hks h' hh, by rw [mynode_setNode_self]; exact Option.some_ne_none _, hp, hh⟩
-    · exact (hne (by rw [mynode_setNode_ne hPtr e])).elim
+    obtain ⟨h, rfl, hh⟩ := adj_prev ⟨hs, hI⟩ hp
+    have hPtr : Function.Injective s.myptr := hI.2.2.2.2.2
+    have hu : ∀ h', Adj h' i s.queue → h' = h := fun _ hh' => hh'.unique_left hI.2.2.1.1 hh
+    have := hh.ne hI.2.2.1.1
+    have := hh.not_last hI.2.2.1.1
+    simp only [PostSwap, PreLoop, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext, InvPtr,
+      GuarRaw, Contract, WaitContract, linkPrev_of hp, setNode, St.mynode, Set.mem_ofPred_eq,
+      Function.update_apply, apply_ite Node.next, apply_ite Node.wait, hPtr.eq_iff, hPtr,
+      and_true] at hs hI ⊢
+    grind -lia (splits := 30)
 
 /-- Spinning until freed (`acq_if_2`): with a predecessor, a thread is freed only at the head. -/
 theorem acq5 :
@@ -1391,14 +1077,7 @@ theorem readNext_facts {s : St} (hI : s ∈ Invar N) (hin : i ∈ s.queue) :
   rw [hsucc]
   rcases hI.2.2.2.2.1 i hin with h | ⟨j, hj, hadj⟩
   · exact Or.inl h
-  · exact Or.inr fun j' hj' => by
-      rw [hj] at hj'
-      rw [← hPtr (Option.some_inj.mp hj')]
-      exact hadj
-
-theorem in_of_atHead {xs : List ℕ} (h : AtHead i xs) : i ∈ xs := by
-  obtain ⟨t, rfl⟩ := atHead_iff.mp h
-  exact List.mem_cons_self ..
+  · simp [hj, readNext, hPtr.eq_iff, hadj]
 
 /-- `succ[i] := next_node (heap (myptr i))` (`rel_init_1`). -/
 theorem rel1 :
@@ -1427,52 +1106,19 @@ theorem rel3 :
     Comp.RGPTriple (relRTC (Rely N i)) (Guar N i)
       (M2 i ∩ {s | (s.succ i).isNone = true} ∩ Invar N) (Comp.update (cas i) : Comp C Unit)
       fun _ => M4 i ∩ Invar N := by
-  -- The tail is the own node exactly when the thread is last.
-  have hlast : ∀ s ∈ Invar N, s.tail = some (s.myptr i) ↔ s.queue.getLast? = some i := by
-    intro s hI
-    rw [hI.2.2.2.1]
-    constructor
-    · intro h
-      obtain ⟨l, hl, he⟩ := Option.map_eq_some_iff.mp h
-      rw [hl, hI.2.2.2.2.2 he]
-    · intro h; rw [h]; rfl
-  have hinv : ∀ s ∈ M2 i ∩ {s | (s.succ i).isNone = true} ∩ Invar N, cas i s ∈ Invar N := by
-    rintro s ⟨_, hI⟩
+  refine Comp.RGPTriple.of_stepping <| step_rg (stable_m2_test true) stable_m4 ?_ ?_ ?_ <;>
+  · rintro s ⟨⟨hs, hb⟩, hP, hL, hQ, hT : s.tail = _, hN, hPtr : Function.Injective s.myptr⟩
+    -- The tail is the own node exactly when the thread is last.
+    have hl : s.tail = some (s.myptr i) ↔ s.queue.getLast? = some i := by
+      rw [hT]; simp [hPtr.eq_iff]
     unfold cas
-    split_ifs
-    · exact ⟨fun k hk => absurd hk List.not_mem_nil, fun l hl => by simp at hl,
-        ⟨List.nodup_nil, fun k hk => absurd hk List.not_mem_nil⟩, rfl,
-        fun k hk => absurd hk List.not_mem_nil, hI.2.2.2.2.2⟩
-    · exact hI
-  refine Comp.RGPTriple.of_stepping <| Comp.FTripleS.update (diagonal_le_guar N i)
-      (stable_m2_test true) stable_m4 hinv ?_ ?_
-  · rintro s ⟨⟨⟨hh, ho, hl, hc⟩, hn⟩, hI⟩
-    have hn' : s.succ i = none := by simpa using hn
-    unfold cas
-    split_ifs with ht
-    · exact ⟨fun _ => List.not_mem_nil, fun h => by simp at h, Or.inl hn',
-        fun h => (h hn').elim, hn'⟩
-    · refine ⟨fun h => by simp at h, fun _ => ⟨hh, ?_⟩, ho, hl, hn'⟩
-      exact exists_adj_of_not_last (in_of_atHead hh) (fun h => ht ((hlast s hI).mpr h))
-  · intro s hs
-    obtain ⟨⟨⟨hh, -, -, -⟩, -⟩, hI⟩ := id hs
-    by_cases ht : s.tail = some (s.myptr i)
-    · have hq := eq_singleton_of_last hI.2.2.1.1 hh ((hlast s hI).mp ht)
-      refine Or.inr ⟨hI, hinv s hs, ?_⟩
-      simp only [cas, ht, ↓reduceIte]
-      refine ⟨fun j hj => ⟨rfl, rfl, Function.update_of_ne hj _ _, rfl, ?_,
-        fun h => (h rfl).elim⟩, fun h => (h rfl).elim, fun _ _ hne => (hne rfl).elim,
-        fun j hj _ => ?_⟩
-      · rw [hq]
-        exact ⟨by simp [hj], fun _ h => absurd h List.not_mem_nil⟩
-      · rw [hq] at hj
-        rcases hj with ⟨-, h⟩ | h
-        · simp at h
-        · exact h.elim
-    · simp only [cas, ht, ↓reduceIte]
-      exact Or.inr ⟨hI, hI, fun j hj =>
-        contract_same rfl rfl (Function.update_of_ne hj _ _) rfl rfl rfl,
-        fun h => (h rfl).elim, fun _ _ hne => (hne rfl).elim, fun _ hj _ => hj⟩
+    split_ifs with ht <;> rw [hl] at ht <;>
+    simp only [M2, M4, SuccOk, SuccLink, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext,
+      InvPtr, GuarRaw, Contract, WaitContract, Set.mem_ofPred_eq, Function.update_apply, hPtr,
+      hT, and_true, List.getLast?_nil, Option.map_none, List.not_mem_nil, List.nodup_nil]
+      at hs hb hP hL hQ hN ⊢ <;>
+    clear hl hT <;>
+    grind -lia (splits := 30) [→ eq_singleton_of_last, exists_adj_of_not_last, in_of_atHead, Adj]
 
 /-- Reading the pointer after the compare-and-swap failed (`rel_loop_body`). -/
 theorem rel4 :
@@ -1492,8 +1138,7 @@ theorem rel5 :
       fun _ => M9 i ∩ Invar N := by
   refine Comp.RGPTriple.loopUntil (diagonal_le_guar N i) stable_m6 stable_m9 ?_ ?_
   · rintro s ⟨⟨hc, hh, _, hl, _⟩, _⟩ hb
-    have hn : s.succ i ≠ none := fun e => by simp [e] at hb
-    exact ⟨hc, hh, hn, hl hn⟩
+    grind [M9, Knows, SuccLink]
   · exact Comp.RGPTriple.of_stepping <| Comp.FTripleS.update (diagonal_le_guar N i) stable_m6
       stable_m6 (fun _ ⟨⟨_, hh, _⟩, hI⟩ => (readNext_facts hI (in_of_atHead hh)).1)
       (fun _ ⟨⟨hc, hh, hs, _, _⟩, hI⟩ =>
@@ -1507,11 +1152,8 @@ theorem casOrWait_rg :
       (casOrWait i : Comp C Unit) fun _ => M11 i ∩ Invar N := by
   refine (Comp.RGPTriple.check (diagonal_le_guar N i) stable_m2_test).bind fun b => ?_
   cases b
-  · refine Comp.RGPTriple.pure_unit
-        fun s ⟨⟨⟨hh, _, hl, hc⟩, hb⟩, hI⟩ => ⟨⟨fun h => ?_, fun _ => ⟨hh, ?_⟩⟩, hI⟩
-    · rw [hc] at h; exact Bool.noConfusion h
-    · have hn : s.succ i ≠ none := fun e => by simp [e] at hb
-      exact ⟨hn, hl hn⟩
+  · exact Comp.RGPTriple.pure_unit fun s ⟨⟨⟨hh, _, hl, hc⟩, hb⟩, hI⟩ =>
+      ⟨⟨by simp [hc], fun _ => ⟨hh, by grind [Knows, SuccLink]⟩⟩, hI⟩
   · refine rel3.bind fun _ =>
         (Comp.RGPTriple.check (diagonal_le_guar N i) stable_m4_test).bind fun b => ?_
     cases b
@@ -1520,11 +1162,9 @@ theorem casOrWait_rg :
     · refine Comp.STriple.conseq (p := M5 i ∩ Invar N) ?_ (fun _ => le_rfl)
         (rel4.bind fun _ => Comp.STriple.conseq subset_rfl (fun _ => rgp_mono ?_) rel5)
       · rintro s ⟨⟨⟨_, h₂, _, hl, hn⟩, hb⟩, hI⟩
-        have hc : s.casResult i = false := by simpa using hb
-        obtain ⟨hh, hs⟩ := h₂ hc
-        exact ⟨⟨hc, hh, hs, hl, hn⟩, hI⟩
+        exact ⟨by grind [M5], hI⟩
       · rintro _ ⟨⟨hc, hh, hk⟩, hI⟩
-        exact ⟨⟨fun h => by rw [hc] at h; exact Bool.noConfusion h, fun _ => ⟨hh, hk⟩⟩, hI⟩
+        exact ⟨⟨by simp [hc], fun _ => ⟨hh, hk⟩⟩, hI⟩
 
 theorem freeSucc_of {s : St} {a : ℕ} (hs : s.succ i = some a) :
     freeSucc i s =
@@ -1549,102 +1189,20 @@ theorem rel6 :
     rcases hI.2.2.2.2.1 i (in_of_atHead hh) with h | ⟨j, hj, hadj⟩
     · exact absurd (hl.trans h) hn
     obtain ⟨u, hu⟩ := atHead_iff.mp hh
-    have := hadj.head_tail hI.2.2.1.1 hh
-    rw [hu] at this
-    cases u with
-    | nil => simp at this
-    | cons b t =>
-      obtain rfl : b = j := by simpa using this
-      exact ⟨b, t, hu, hl.trans hj⟩
-  have hinv : ∀ s ∈ M9 i ∩ Invar N, freeSucc i s ∈ Invar N := by
-    intro s hs
-    obtain ⟨j, t, hq, hsj⟩ := shape s hs
-    have hI := hs.2
-    obtain ⟨_, hP, hL, ⟨hnd, hlt⟩, hT, hN, hPtr⟩ := hs
-    rw [freeSucc_of hsj]
-    rw [hq] at hnd hlt
-    have hiq : i ∉ j :: t := (List.nodup_cons.mp hnd).1
-    have hmn : ∀ k, ((setNode (s.myptr j) (fun n => { n with wait := false }) s).mynode k) =
-        if k = j then { s.mynode j with wait := false } else s.mynode k := by
-      intro k
-      split_ifs with hkj
-      · subst hkj; exact mynode_setNode_self
-      · exact mynode_setNode_ne hPtr hkj
-    refine ⟨fun k hk => ?_, fun l hl => ?_, ⟨?_, ?_⟩, ?_, fun k hk => ?_, hPtr⟩
-    · change k ∈ s.queue.tail at hk
-      rw [hq] at hk
-      change k ∈ j :: t at hk
-      have hki : k ≠ i := fun e => hiq (e ▸ hk)
-      have hkq : k ∈ s.queue := by rw [hq]; exact List.mem_cons_of_mem _ hk
-      have hnh : ¬AtHead k s.queue := by
-        rw [hq, atHead_iff]; rintro ⟨_, he⟩; exact hki (List.cons.inj he).1.symm
-      obtain ⟨hw, hpn⟩ := waits hI hkq hnh
-      obtain ⟨-, -, h₃⟩ := hP k hkq
-      change (s.prev k = none → AtHead k s.queue.tail) ∧
-        (s.prev k ≠ none → (((setNode (s.myptr j) (fun n => { n with wait := false }) s).mynode
-          k).wait = true ↔ ¬AtHead k s.queue.tail)) ∧
-        ∀ h, Adj h k s.queue.tail → s.prev k = some (s.myptr h)
-      rw [hq, List.tail_cons, hmn]
-      refine ⟨fun hn => (hpn hn).elim, fun _ => ?_, fun h hh => h₃ h (by rw [hq]; exact Or.inr hh)⟩
-      by_cases hkj : k = j
-      · subst hkj; simp [AtHead]
-      · simp only [hkj, ↓reduceIte, hw, true_iff, AtHead, List.head?_cons, Option.some.injEq]
-        exact fun e => hkj e.symm
-    · change s.queue.tail.getLast? = some l at hl
-      rw [next_setWait]
-      exact hL l (by rw [hq, List.getLast?_cons_cons]; rw [hq] at hl; exact hl)
-    · change s.queue.tail.Nodup
-      rw [hq]; exact (List.nodup_cons.mp hnd).2
-    · change ∀ k ∈ s.queue.tail, k < N
-      rw [hq]; exact fun k hk => hlt k (List.mem_cons_of_mem _ hk)
-    · change s.tail = s.queue.tail.getLast?.map s.myptr
-      rw [hT, hq, List.tail_cons, List.getLast?_cons_cons]
-    · change k ∈ s.queue.tail at hk
-      rw [hq] at hk
-      change k ∈ j :: t at hk
-      have hki : k ≠ i := fun e => hiq (e ▸ hk)
-      change ((setNode (s.myptr j) (fun n => { n with wait := false }) s).mynode k).next = none ∨
-        ∃ j', ((setNode (s.myptr j) (fun n => { n with wait := false }) s).mynode k).next =
-          some (s.myptr j') ∧ Adj k j' s.queue.tail
-      rw [next_setWait, hq, List.tail_cons]
-      rcases hN k (by rw [hq]; exact List.mem_cons_of_mem _ hk) with h | ⟨j', hj', hadj⟩
-      · exact Or.inl h
-      · rw [hq] at hadj
-        rcases hadj with ⟨e, -⟩ | hadj
-        · exact absurd e.symm hki
-        · exact Or.inr ⟨j', hj', hadj⟩
-  refine Comp.RGPTriple.of_stepping <| Comp.FTripleS.update (diagonal_le_guar N i)
-      stable_m9 stable_out hinv ?_
-    fun s hs => Or.inr ⟨hs.2, hinv s hs, ?_⟩
+    obtain ⟨t, rfl⟩ := List.head?_eq_some_iff.mp (by simpa [hu] using hadj.head_tail hI.2.2.1.1 hh)
+    exact ⟨j, t, hu, hl.trans hj⟩
+  refine Comp.RGPTriple.of_stepping <| step_rg stable_m9 stable_out ?_ ?_ ?_ <;>
   · intro s hs
     obtain ⟨j, t, hq, hsj⟩ := shape s hs
+    obtain ⟨⟨-, -, -, hl⟩, hP, hL, hQ, hT : s.tail = _, hN, hPtr : Function.Injective s.myptr⟩ :=
+      hs
     rw [freeSucc_of hsj]
-    change i ∉ s.queue.tail
-    have hnd := hs.2.2.2.1.1
-    rw [hq] at hnd ⊢
-    exact (List.nodup_cons.mp hnd).1
-  · obtain ⟨j, t, hq, hsj⟩ := shape s hs
-    obtain ⟨⟨_, _, hn, hl⟩, hI⟩ := hs
-    have hPtr : Function.Injective s.myptr := hI.2.2.2.2.2
-    have hnd := hI.2.2.1.1
-    rw [hq] at hnd
-    rw [freeSucc_of hsj]
-    refine ⟨fun l hl => ⟨rfl, rfl, rfl, rfl, ?_, fun hne => ?_⟩, fun h => ?_,
-      fun _ _ hne => (hne (by rw [next_setWait])).elim, fun _ _ h => ?_⟩
-    · change QueueContract l s.queue s.queue.tail
-      exact QueueContract.tail (by
-        rw [hq, atHead_iff]; rintro ⟨_, he⟩; exact hl (List.cons.inj he).1.symm)
-    · by_cases hlj : l = j
-      · subst hlj
-        have hkq : l ∈ s.queue := by rw [hq]; simp
-        have hnh : ¬AtHead l s.queue := by
-          rw [hq, atHead_iff]; rintro ⟨_, he⟩; exact hl (List.cons.inj he).1.symm
-        refine ⟨hkq, hnh, ?_, (waits hI hkq hnh).1, by simp [setNode, St.mynode]⟩
-        change AtHead l s.queue.tail
-        rw [hq]; simp [AtHead]
-      · exact (hne (by rw [mynode_setNode_ne hPtr hlj])).elim
-    · exact (h (by rw [next_setWait])).elim
-    · exact absurd (hl.trans h) hn
+    simp only [Out, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext, InvPtr, GuarRaw,
+      Contract, WaitContract, setNode, St.mynode, Set.mem_ofPred_eq, Function.update_apply,
+      apply_ite Node.next, apply_ite Node.wait, hPtr.eq_iff, hPtr, hT, hq, List.tail_cons,
+      AtHead, Adj, List.head?_cons, Option.some.injEq, List.nodup_cons,
+      List.mem_cons, List.getLast?_cons_cons, and_true] at hP hL hQ hN hl ⊢
+    grind -lia (splits := 30)
 
 /-- The second block of release: unless the queue was emptied, free the successor. -/
 theorem freeIfQueued_rg :
@@ -1655,8 +1213,7 @@ theorem freeIfQueued_rg :
   · exact Comp.RGPTriple.pure_unit fun s ⟨⟨⟨h₁, _⟩, hb⟩, hI⟩ => ⟨h₁ (by simpa using hb), hI⟩
   · refine Comp.STriple.conseq (p := M9 i ∩ Invar N) ?_ (fun _ => le_rfl) rel6
     rintro s ⟨⟨⟨_, h₂⟩, hb⟩, hI⟩
-    have hc : s.casResult i = false := by simpa using hb
-    exact ⟨⟨hc, h₂ hc⟩, hI⟩
+    exact ⟨by grind [M9], hI⟩
 
 /-- Releasing (`mcs2_rel_overall`): from the head, to not queued. -/
 theorem release_rg :
@@ -1690,34 +1247,17 @@ theorem guar_le_rely {j k : ℕ} (hjk : j ≠ k) : Guar N j ⊆ Rely N k := by
   rintro ⟨x, y⟩ (h | ⟨hx, hy, hc, gk₁, gk₂, gh⟩)
   · exact diagonal_le_rely k (show x = y from h.symm)
   have hnx : x.queue.Nodup := hx.2.2.1.1
-  refine ⟨⟨hc k (Ne.symm hjk), fun hne => ?_, fun h hh => ?_, fun h hh hks => ?_⟩, fun _ => hy⟩
-  · obtain ⟨hf, -, -, hkj⟩ := gk₂ k (Ne.symm hjk) (fun e => hne e.symm)
-    have hkj' := QueueContract.adj_succ (hc k (Ne.symm hjk)).2.2.2.2.1 hnx hkj
-    exact ⟨hkj'.mem.1, hkj'.not_last hy.2.2.1.1, hf⟩
-  · by_contra hne
-    by_cases hhj : h = j
-    · subst hhj
-      exact (gk₁ hne).1 hh.mem.1
-    · obtain ⟨-, -, -, hhj'⟩ := gk₂ h hhj hne
-      exact hjk (hhj'.unique_right hnx hh)
-  · by_cases hhj : h = j
-    · subst hhj
-      exact gh k hh hks
-    · exact QueueContract.adj_succ (hc h hhj).2.2.2.2.1 hnx hh
+  have hadj : ∀ l m, l ≠ j → Adj l m x.queue → Adj l m y.queue := fun l _ hl h =>
+    (hc l hl).2.2.2.2.1.adj_succ hnx h
+  have hny : y.queue.Nodup := hy.2.2.1.1
+  refine ⟨⟨hc k (Ne.symm hjk), ?_, ?_, ?_⟩, fun _ => hy⟩ <;>
+  grind [→ Adj.mem, Adj.unique_right, Adj.not_last]
 
 /-- The start establishes the invariant (`init_invar`), and every thread starts not queued. -/
 theorem init_pre (s : St) (hs : s ∈ Init) : ∀ j < N, s ∈ Out j ∩ Invar N := by
   obtain ⟨hq, ht, -, hm⟩ := hs
-  intro j _
-  have hPtr : Function.Injective s.myptr := fun a b h => by rwa [hm, hm] at h
-  refine ⟨by simp [Out, hq], fun k hk => ?_, fun l hl => ?_, by simp [InvQueue, hq], ?_,
-    fun k hk => ?_, hPtr⟩
-  · rw [hq] at hk; exact absurd hk List.not_mem_nil
-  · change s.queue.getLast? = some l at hl
-    simp [hq] at hl
-  · change s.tail = s.queue.getLast?.map s.myptr
-    rw [ht, hq]; rfl
-  · rw [hq] at hk; exact absurd hk List.not_mem_nil
+  simp [Out, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext, InvPtr, hq, ht, hm,
+    Function.Injective]
 
 /-- **The MCS lock** (`mcs2_global`): `N` threads, each acquiring and releasing forever, from the
 start, with nothing else running, keep to their guarantees; none ever ends. -/

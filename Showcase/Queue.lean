@@ -48,6 +48,16 @@ theorem prefixBefore_cons_self (i : ℕ) (t : List ℕ) : prefixBefore (i :: t) 
 theorem atHead_iff {i : ℕ} {xs : List ℕ} : AtHead i xs ↔ ∃ t, xs = i :: t := by
   cases xs <;> simp [AtHead, eq_comm]
 
+/-- The head is in the queue. -/
+theorem AtHead.mem {k : ℕ} {q : List ℕ} (h : AtHead k q) : k ∈ q := by
+  obtain ⟨t, rfl⟩ := atHead_iff.mp h
+  exact List.mem_cons_self ..
+
+/-- Joining at the back: the head is the old one, or the newcomer to an empty queue. -/
+theorem atHead_append_iff {k j : ℕ} {q : List ℕ} :
+    AtHead k (q ++ [j]) ↔ AtHead k q ∨ q = [] ∧ k = j := by
+  cases q <;> simp [AtHead, eq_comm]
+
 /-- Others never take the head from `i` (`stable_at_head`). -/
 theorem QueueContract.atHead {i : ℕ} {xs ys : List ℕ} (h : QueueContract i xs ys)
     (hx : AtHead i xs) : AtHead i ys := by
@@ -89,6 +99,18 @@ theorem QueueContract.tail {i : ℕ} {xs : List ℕ} (h : ¬AtHead i xs) :
       decide_true]
     exact List.suffix_cons _ _
   · simp [suffixAfter, ha]
+
+/-- The head leaving keeps the contract of every other thread. -/
+theorem QueueContract.tail_cons {i j : ℕ} {t : List ℕ} (h : j ≠ i) :
+    QueueContract j (i :: t) t :=
+  QueueContract.tail (xs := i :: t) (by simp [AtHead, Ne.symm h])
+
+attribute [grind .] QueueContract.refl QueueContract.enq QueueContract.tail_cons
+
+/-- Updating a function where a list does not reach leaves its map alone. -/
+theorem map_update_of_not_mem {α β : Type*} [DecidableEq α] {f : α → β} {l : List α} {i : α}
+    {v : β} (h : i ∉ l) : l.map (Function.update f i v) = l.map f :=
+  List.map_congr_left fun j hj => Function.update_of_ne (by rintro rfl; exact h hj) _ _
 
 /-! ### Neighbours in the queue (`Helpers_Lists_Option`, `Concurrent_Queue_Contract`) -/
 
@@ -233,6 +255,13 @@ theorem adj_append {h i t : ℕ} {xs : List ℕ} (hx : Adj h i (xs ++ [t])) :
       · obtain _ | ⟨b, u⟩ := u
         · simp at hl
         · exact Or.inr ⟨by rw [List.getLast?_cons_cons]; exact hl, rfl⟩
+
+/-- Joining at the back: the neighbours are the old ones, and the old last and the newcomer. -/
+theorem adj_append_iff {h k j : ℕ} {q : List ℕ} :
+    Adj h k (q ++ [j]) ↔ Adj h k q ∨ q.getLast? = some h ∧ k = j := by
+  refine ⟨adj_append, fun hh => hh.elim Adj.append fun ⟨hl, e⟩ => ?_⟩
+  obtain ⟨ys, rfl⟩ := List.getLast?_eq_some_iff.mp hl
+  exact adj_iff.mpr ⟨ys, [], by simp [e]⟩
 
 /-- The head's successor is the next head. -/
 theorem Adj.head_tail {i j : ℕ} {xs : List ℕ} (hnd : xs.Nodup) (hh : AtHead i xs)
