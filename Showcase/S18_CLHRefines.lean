@@ -1,4 +1,5 @@
 import RGAlgebra
+import Obs
 import Showcase.S16_CLH
 
 /-!
@@ -38,6 +39,8 @@ does, the others idling around it (`RGAlgebra.CoupledRef.pstep`, `pstep_idle`).
   observed of `N` CLH threads through the ghost queue is something `N` abstract threads do. The
   runs stay coupled since the coupling holds at the start (S16's `init_pre`) and the threads'
   guarantees keep the invariant (`RGAlgebra.ImplementsE.of_coupledRefS_rg`).
+* `clh_implements_runs`: the same over runs, the library's semantics, where every law used is an
+  instance.
 -/
 
 namespace Showcase.CLHRefines
@@ -545,5 +548,28 @@ theorem clh_implements (N : ℕ) (hN : 0 < N) :
     · exact ⟨c'.queue, ⟨rfl, hc'⟩, rfl, trivial⟩
   · rw [cplObs_QInv]
     exact (clh_refines D N).mono_sim subset_rfl fun _ hx => hx.1
+
+end Showcase.CLHRefines
+
+/-! ### Over runs
+
+The theorems above hold in any model with the laws they use. Runs, the library's semantics, are
+one (`Obs`): every law is an instance there, the synchronisation of two threads among them
+(`Obs.Cmd.instTwoThreadSync`). So the CLH lock implements the abstract queue lock over runs. -/
+
+namespace Showcase.CLHRefines
+
+open RGAlgebra Showcase.CLH
+
+/-- Commands over runs of states `σ`. -/
+abbrev Run (σ : Type) := Obs.Cmd (Obs.Flagged.fails (Obs.Runs σ Obs.Agent))
+
+/-- **Over runs, the CLH lock implements the abstract queue lock**: run from its start with
+nothing else running, every sequence of ghost queues of `N` CLH threads is one of `N` abstract
+queue-lock threads. -/
+theorem clh_implements_runs (N : ℕ) (hN : 0 < N) :
+    ImplementsE queueLens (Set.diagonal St) (Init N) (sysC N N : Run St)
+      (wholeLens (List ℕ)) (Set.diagonal (List ℕ)) Set.univ (sysA N : Run (List ℕ)) :=
+  clh_implements (Obs.Cmd (Obs.Flagged.fails (Obs.Runs (St × List ℕ) Obs.Agent2))) N hN
 
 end Showcase.CLHRefines
