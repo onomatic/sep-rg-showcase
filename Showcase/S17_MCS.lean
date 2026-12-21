@@ -126,10 +126,9 @@ def GuarRaw (i : ℕ) : Set (St × St) :=
 def Rely (i : ℕ) : Set (St × St) := {p | p ∈ RelyRaw i ∧ (p.1 ∈ Invar N → p.2 ∈ Invar N)}
 
 /-- The guarantee, between states of the invariant (`lift_guar`). -/
-def Guar (i : ℕ) : Set (St × St) :=
-  {p | p.2 = p.1 ∨ p.1 ∈ Invar N ∧ p.2 ∈ Invar N ∧ p ∈ GuarRaw i}
+def Guar (i : ℕ) : Set (St × St) := Comp.liftGuar (Invar N) (GuarRaw i)
 
-theorem diagonal_le_guar (i : ℕ) : Set.diagonal St ⊆ Guar N i := fun _ h => Or.inl h.symm
+theorem diagonal_le_guar (i : ℕ) : Set.diagonal St ⊆ Guar N i := Comp.diagonal_subset_liftGuar _ _
 
 /-! ### The program -/
 
@@ -317,34 +316,19 @@ theorem handOver_of {s : St} {j : ℕ} {t : List ℕ} (hq : s.queue.tail = j :: 
 
 variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set St)] [SyncSteps C St]
 
-/-- An atomic step from `P` to `Q`: it keeps the invariant, establishes `Q`, and keeps to the
-guarantee. -/
-theorem step_rg {P Q : Set St} {f : St → St} (hP : Stable (P ∩ Invar N) (Rely N i))
-    (hQ : Stable (Q ∩ Invar N) (Rely N i)) (hinv : ∀ s ∈ P ∩ Invar N, f s ∈ Invar N)
-    (hpost : ∀ s ∈ P ∩ Invar N, f s ∈ Q)
-    (hguar : ∀ s ∈ P ∩ Invar N, (s, f s) ∈ GuarRaw i) :
-    Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (P ∩ Invar N)
-      (Comp.update f : Comp C Unit) (fun _ => true) fun _ => Q ∩ Invar N :=
-  Comp.FTripleS.update (diagonal_le_guar N i) hP hQ hinv hpost fun s hs =>
-    Or.inr ⟨hs.2, hinv s hs, hguar s hs⟩
-
 /-- `knows_succ[i] := False` (`mcs0_acq_ln1`). -/
 theorem acq1 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Out i ∩ Invar N)
       (Comp.update (clearKnows i) : Comp C Unit) (fun _ => true) fun _ => A1 i ∩ Invar N := by
-  refine step_rg stable_out stable_a1 ?_ ?_ ?_ <;>
-  · simp only [Out, A1, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract, WaitContract,
-      clearKnows, Set.mem_inter_iff, Set.mem_ofPred_eq, Function.update_apply]
-    grind
+  rg_step stable_out stable_a1 [Out, A1, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract,
+    WaitContract, clearKnows] <;> grind
 
 /-- `wait[i] := True` (`mcs0_acq_ln2`). -/
 theorem acq2 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (A1 i ∩ Invar N)
       (Comp.update (setWait i) : Comp C Unit) (fun _ => true) fun _ => A2 i ∩ Invar N := by
-  refine step_rg stable_a1 stable_a2 ?_ ?_ ?_ <;>
-  · simp only [A1, A2, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract, WaitContract,
-      setWait, Set.mem_inter_iff, Set.mem_ofPred_eq, Function.update_apply]
-    grind
+  rg_step stable_a1 stable_a2 [A1, A2, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract,
+    WaitContract, setWait] <;> grind
 
 theorem atHead_append {k i : ℕ} {q : List ℕ} (hq : q ≠ []) :
     AtHead k (q ++ [i]) ↔ AtHead k q := by
@@ -354,11 +338,9 @@ theorem atHead_append {k i : ℕ} {q : List ℕ} (hq : q ≠ []) :
 theorem acq3 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (A2 i ∩ Invar N)
       (Comp.update (swap i) : Comp C Unit) (fun _ => true) fun _ => A3 i ∩ Invar N := by
-  refine step_rg stable_a2 stable_a3 ?_ ?_ ?_ <;>
-  · simp only [A2, A3, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract, WaitContract,
-      swap, Set.mem_inter_iff, Set.mem_ofPred_eq, Function.update_apply, List.mem_append,
-      List.mem_singleton, List.nodup_append, List.nodup_singleton, List.getLast?_concat,
-      atHead_append_iff]
+  rg_step stable_a2 stable_a3 [A2, A3, Invar, InvPrev, InvLast, InvQueue, GuarRaw, Contract,
+    WaitContract, swap, List.mem_append, List.mem_singleton, List.nodup_append,
+    List.nodup_singleton, List.getLast?_concat, atHead_append_iff] <;>
     grind only [adj_append, → Adj.mem, AtHead.mem, List.mem_of_getLast?, QueueContract.enq,
       = List.getLast?_eq_none_iff]
 
@@ -375,7 +357,7 @@ theorem acq4 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i)
       (A3 i ∩ {s | (s.prev i).isSome = true} ∩ Invar N) (Comp.update (tellPrev i) : Comp C Unit)
       (fun _ => true) fun _ => A4 i ∩ Invar N := by
-  refine step_rg (stable_a3_test true) stable_a4 ?_ ?_ ?_ <;>
+  rg_step (stable_a3_test true) stable_a4 <;>
   · rintro s ⟨⟨ha, hb⟩, hI⟩
     obtain ⟨h, hp⟩ := Option.isSome_iff_exists.mp hb
     have hh := adj_prev ⟨ha, hI⟩ hp
@@ -417,7 +399,7 @@ theorem acquire_rg (hi : i < N) :
 theorem rel1 :
     Comp.RGPTriple (relRTC (Rely N i)) (Guar N i) (Held i ∩ Invar N)
       (Comp.update (clearCas i) : Comp C Unit) fun _ => R1 i ∩ Invar N := by
-  refine Comp.RGPTriple.of_stepping <| step_rg stable_held stable_r1 (fun _ h => h.2) ?_ ?_ <;>
+  refine Comp.RGPTriple.update_lift stable_held stable_r1 (fun _ h => h.2) ?_ ?_ <;>
   · simp only [Held, R1, GuarRaw, Contract, WaitContract, clearCas, Set.mem_inter_iff,
       Set.mem_ofPred_eq, Function.update_apply]
     grind
@@ -426,7 +408,7 @@ theorem rel1 :
 theorem rel2 :
     Comp.RGPTriple (relRTC (Rely N i)) (Guar N i) (R1 i ∩ Invar N)
       (Comp.update (cas i) : Comp C Unit) fun _ => CasPost i ∩ Invar N := by
-  refine Comp.RGPTriple.of_stepping <| step_rg stable_r1 stable_casPost ?_ ?_ ?_ <;>
+  rg_step stable_r1 stable_casPost <;>
   · rintro s ⟨⟨hh, hc⟩, hI⟩
     unfold cas
     split_ifs with hl
@@ -457,7 +439,7 @@ theorem rel4 :
     obtain ⟨_ | ⟨b, t⟩, hu⟩ := atHead_iff.mp hh
     · simp [hu, Adj] at hj
     · exact ⟨b, t, hu⟩
-  refine Comp.RGPTriple.of_stepping <| step_rg stable_r2 stable_out ?_ ?_ ?_ <;>
+  rg_step stable_r2 stable_out <;>
   · intro s hs
     obtain ⟨j, t, hq⟩ := shape s hs
     rw [handOver_of (by rw [hq]; rfl)]
@@ -626,10 +608,9 @@ def GuarRaw (i : ℕ) : Set (St × St) :=
 def Rely (i : ℕ) : Set (St × St) := {p | p ∈ RelyRaw i ∧ (p.1 ∈ Invar N → p.2 ∈ Invar N)}
 
 /-- The guarantee, between states of the invariant. -/
-def Guar (i : ℕ) : Set (St × St) :=
-  {p | p.2 = p.1 ∨ p.1 ∈ Invar N ∧ p.2 ∈ Invar N ∧ p ∈ GuarRaw i}
+def Guar (i : ℕ) : Set (St × St) := Comp.liftGuar (Invar N) (GuarRaw i)
 
-theorem diagonal_le_guar (i : ℕ) : Set.diagonal St ⊆ Guar N i := fun _ h => Or.inl h.symm
+theorem diagonal_le_guar (i : ℕ) : Set.diagonal St ⊆ Guar N i := Comp.diagonal_subset_liftGuar _ _
 
 /-! ### The program -/
 
@@ -953,22 +934,12 @@ theorem contract_same {j : ℕ} {s t : St} (hp : t.prev j = s.prev j) (hs : t.su
 
 variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set St)] [SyncSteps C St]
 
-/-- An atomic step's triple, from the invariant kept, the postcondition and the guarantee. -/
-theorem step_rg {P Q : Set St} {f : St → St} (hP : Stable (P ∩ Invar N) (Rely N i))
-    (hQ : Stable (Q ∩ Invar N) (Rely N i)) (hinv : ∀ s ∈ P ∩ Invar N, f s ∈ Invar N)
-    (hpost : ∀ s ∈ P ∩ Invar N, f s ∈ Q)
-    (hguar : ∀ s ∈ P ∩ Invar N, (s, f s) ∈ GuarRaw i) :
-    Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (P ∩ Invar N)
-      (Comp.update f : Comp C Unit) (fun _ => true) fun _ => Q ∩ Invar N :=
-  Comp.FTripleS.update (diagonal_le_guar N i) hP hQ hinv hpost fun s hs =>
-    Or.inr ⟨hs.2, hinv s hs, hguar s hs⟩
-
 /-- `myptr@i→wait := True` (`acq_init_1`). -/
 theorem acq1 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Out i ∩ Invar N)
       (Comp.update (markWaiting i) : Comp C Unit) (fun _ => true) fun _ => B1 i ∩ Invar N := by
   -- Each obligation, unfolded: `myptr` being injective, the write is to `i`'s node alone.
-  refine step_rg stable_out stable_b1 ?_ ?_ ?_ <;>
+  rg_step stable_out stable_b1 <;>
   · rintro s ⟨hs, hI⟩
     have hPtr : Function.Injective s.myptr := hI.2.2.2.2.2
     simp only [Out, B1, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext, InvPtr, GuarRaw,
@@ -981,7 +952,7 @@ theorem acq1 :
 theorem acq2 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (B1 i ∩ Invar N)
       (Comp.update (clearNext i) : Comp C Unit) (fun _ => true) fun _ => PreSwap i ∩ Invar N := by
-  refine step_rg stable_b1 stable_preSwap ?_ ?_ ?_ <;>
+  rg_step stable_b1 stable_preSwap <;>
   · rintro s ⟨hs, hI⟩
     have hPtr : Function.Injective s.myptr := hI.2.2.2.2.2
     simp only [B1, PreSwap, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext, InvPtr, GuarRaw,
@@ -998,7 +969,7 @@ theorem in_of_atHead {xs : List ℕ} (h : AtHead i xs) : i ∈ xs := by
 theorem acq3 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (PreSwap i ∩ Invar N)
       (Comp.update (swap i) : Comp C Unit) (fun _ => true) fun _ => PostSwap i ∩ Invar N := by
-  refine step_rg stable_preSwap stable_postSwap ?_ ?_ ?_ <;>
+  rg_step stable_preSwap stable_postSwap <;>
   · rintro s ⟨hs, hI⟩
     have hPtr : Function.Injective s.myptr := hI.2.2.2.2.2
     simp only [PreSwap, PostSwap, Invar, InvPrev, InvLast, InvQueue, InvTail, InvNext, InvPtr,
@@ -1025,7 +996,7 @@ theorem acq4 :
       (PostSwap i ∩ {s | (s.prev i).isSome = true} ∩ Invar N)
           (Comp.update (linkPrev i) : Comp C Unit)
       (fun _ => true) fun _ => PreLoop i ∩ Invar N := by
-  refine step_rg (stable_postSwap_test true) stable_preLoop ?_ ?_ ?_ <;>
+  rg_step (stable_postSwap_test true) stable_preLoop <;>
   · rintro s ⟨⟨hs, hb⟩, hI⟩
     obtain ⟨a, hp⟩ := Option.isSome_iff_exists.mp hb
     obtain ⟨h, rfl, hh⟩ := adj_prev ⟨hs, hI⟩ hp
@@ -1106,7 +1077,7 @@ theorem rel3 :
     Comp.RGPTriple (relRTC (Rely N i)) (Guar N i)
       (M2 i ∩ {s | (s.succ i).isNone = true} ∩ Invar N) (Comp.update (cas i) : Comp C Unit)
       fun _ => M4 i ∩ Invar N := by
-  refine Comp.RGPTriple.of_stepping <| step_rg (stable_m2_test true) stable_m4 ?_ ?_ ?_ <;>
+  rg_step (stable_m2_test true) stable_m4 <;>
   · rintro s ⟨⟨hs, hb⟩, hP, hL, hQ, hT : s.tail = _, hN, hPtr : Function.Injective s.myptr⟩
     -- The tail is the own node exactly when the thread is last.
     have hl : s.tail = some (s.myptr i) ↔ s.queue.getLast? = some i := by
@@ -1191,7 +1162,7 @@ theorem rel6 :
     obtain ⟨u, hu⟩ := atHead_iff.mp hh
     obtain ⟨t, rfl⟩ := List.head?_eq_some_iff.mp (by simpa [hu] using hadj.head_tail hI.2.2.1.1 hh)
     exact ⟨j, t, hu, hl.trans hj⟩
-  refine Comp.RGPTriple.of_stepping <| step_rg stable_m9 stable_out ?_ ?_ ?_ <;>
+  rg_step stable_m9 stable_out <;>
   · intro s hs
     obtain ⟨j, t, hq, hsj⟩ := shape s hs
     obtain ⟨⟨-, -, -, hl⟩, hP, hL, hQ, hT : s.tail = _, hN, hPtr : Function.Injective s.myptr⟩ :=

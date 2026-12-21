@@ -90,9 +90,9 @@ def Rely (i : ℕ) : Set (St × St) := {p | p ∈ Contract i ∧ (p.1 ∈ Invar 
 /-- Thread `i`'s guarantee: stuttering, or between states of the invariant what every other
 thread is promised (`lift_guar` of `for_others`). -/
 def Guar (i : ℕ) : Set (St × St) :=
-  {p | p.2 = p.1 ∨ p.1 ∈ Invar N ∧ p.2 ∈ Invar N ∧ ∀ j < N, j ≠ i → p ∈ Contract j}
+  Comp.liftGuar (Invar N) {p | ∀ j < N, j ≠ i → p ∈ Contract j}
 
-theorem diagonal_le_guar (i : ℕ) : Set.diagonal St ⊆ Guar N i := fun _ h => Or.inl h.symm
+theorem diagonal_le_guar (i : ℕ) : Set.diagonal St ⊆ Guar N i := Comp.diagonal_subset_liftGuar _ _
 
 /-! ### The program (`acq_code`, `rel_code`) -/
 
@@ -140,27 +140,6 @@ noncomputable def worker (i : ℕ) : Comp C Unit := do
     release i
 
 end Program
-
-/-! ### The rule for a step (`method_basic_inv`)
-
-Isabelle's rule for an atomic step (`Comp.FTripleS.update`), the guarantee being every other
-thread's contract, between states of the invariant. -/
-
-section Rules
-
-variable {C : Type*} [RelyGuaranteeAlgebra C] [Tests C (Set St)] [SyncSteps C St]
-variable {N} {i : ℕ}
-
-theorem step_rg {P Q : Set St} {f : St → St} (hP : Stable (P ∩ Invar N) (Rely N i))
-    (hQ : Stable (Q ∩ Invar N) (Rely N i)) (hinv : ∀ s ∈ P ∩ Invar N, f s ∈ Invar N)
-    (hpost : ∀ s ∈ P ∩ Invar N, f s ∈ Q)
-    (hguar : ∀ s ∈ P ∩ Invar N, ∀ j < N, j ≠ i → (s, f s) ∈ Contract j) :
-    Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (P ∩ Invar N)
-      (Comp.update f : Comp C Unit) (fun _ => true) fun _ => Q ∩ Invar N :=
-  Comp.FTripleS.update (diagonal_le_guar N i) hP hQ hinv hpost fun s hs =>
-    Or.inr ⟨hs.2, hinv s hs, hguar s hs⟩
-
-end Rules
 
 /-! ### Lemmas on the invariant -/
 
@@ -253,18 +232,14 @@ theorem stable_relMid : Stable (RelMid i ∩ Invar N) (Rely N i) :=
 theorem acq1 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Mid0 i ∩ Invar N)
       (Comp.update (markWaiting i) : Comp C Unit) (fun _ => true) fun _ => Mid1 i ∩ Invar N := by
-  refine step_rg stable_mid0 stable_mid1 ?_ ?_ ?_ <;>
-  · simp only [Mid0, Mid1, Invar, Contract, markWaiting, Set.mem_inter_iff, Set.mem_ofPred_eq,
-      Function.update_apply]
-    grind
+  rg_step stable_mid0 stable_mid1 [Mid0, Mid1, Invar, Contract, markWaiting] <;> grind
 
 /-- Enqueueing (`acq_2`): the chain of predecessors grows by the own node. -/
 theorem acq2 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Mid1 i ∩ Invar N)
       (Comp.update (enqueue i) : Comp C Unit) (fun _ => true) fun _ => Mid2 i ∩ Invar N := by
-  refine step_rg stable_mid1 stable_mid2 ?_ ?_ ?_ <;>
-  · simp only [Mid1, Mid2, Invar, Contract, enqueue, Set.mem_inter_iff, Set.mem_ofPred_eq]
-    intro s hs
+  rg_step stable_mid1 stable_mid2 [Mid1, Mid2, Invar, Contract, enqueue] <;>
+  · intro s hs
     try simp only [List.map_append, map_update_of_not_mem hs.1.1, List.map_cons, List.map_nil,
       Function.update_self, List.nodup_append, List.mem_append, List.mem_singleton]
     grind
@@ -273,7 +248,7 @@ theorem acq2 (hi : i < N) :
 theorem acq3 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Mid2 i ∩ Invar N)
       (Comp.update (keepPrev i) : Comp C Unit) (fun _ => true) fun _ => Mid3 i ∩ Invar N :=
-  step_rg stable_mid2 stable_mid3 (fun _ h => h.2)
+  Comp.FTripleS.update_lift stable_mid2 stable_mid3 (fun _ h => h.2)
     (fun _ ⟨⟨hq, he⟩, _⟩ => ⟨hq, he, Function.update_self _ _ _⟩)
     fun _ _ _ _ hji => ⟨rfl, rfl, Function.update_of_ne hji _ _, rfl, QueueContract.refl _ _, rfl⟩
 
@@ -295,7 +270,7 @@ the predecessor's, becomes the own, and `i` leaves the head of the queue. -/
 theorem rel1 (hi : i < N) :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (Mid4 i ∩ Invar N)
       (Comp.update (handOver i) : Comp C Unit) (fun _ => true) fun _ => RelMid i ∩ Invar N := by
-  refine step_rg stable_mid4 stable_relMid ?_ ?_ ?_ <;>
+  rg_step stable_mid4 stable_relMid <;>
   · simp only [Mid4, RelMid, Invar, Contract, handOver, Set.mem_inter_iff, Set.mem_ofPred_eq]
     rintro s ⟨⟨hh, he, ht⟩, hI⟩
     obtain ⟨t, hq⟩ := atHead_iff.mp hh
@@ -308,7 +283,7 @@ theorem rel1 (hi : i < N) :
 theorem rel2 :
     Comp.FTripleS rgpFamily false (relRTC (Rely N i)) (Guar N i) (RelMid i ∩ Invar N)
       (Comp.update (takePrev i) : Comp C Unit) (fun _ => true) fun _ => Mid0 i ∩ Invar N :=
-  step_rg stable_relMid stable_mid0 (fun _ h => h.2)
+  Comp.FTripleS.update_lift stable_relMid stable_mid0 (fun _ h => h.2)
     (fun s ⟨⟨hq, ht⟩, _⟩ => ⟨hq, by
       change Function.update s.myptr i (s.tmp i) i = s.reserved i
       rw [Function.update_self, ht]⟩)
