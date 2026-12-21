@@ -5,7 +5,7 @@
    "type": "git",
    "subDir": null,
    "scope": "",
-   "rev": "4042f829746ce47aa35a745e815fcd1abcb01823",
+   "rev": "50ba330293a353033286eec836b9a1ceb064f00a",
    "name": "sep_rg",
    "manifestFile": "lake-manifest.json",
    "inputRev": "main",
