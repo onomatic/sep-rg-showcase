@@ -34,8 +34,10 @@ does, the others idling around it (`RGAlgebra.CoupledRef.pstep`, `pstep_idle`).
   refinement (`RGAlgebra.CoupledRefS.par_rg`) composes them, one thread at a time
   (`sys_refines`). It holds for any two-thread algebra of the labelled kind (`D`).
 
-Not yet: that the runs stay coupled, which the invariant (S16) gives, since `Q` is a function of
-the concrete state; and the closed system started from its initial state.
+* `clh_implements`: **the closed system**. Run from its start with nothing else running, what is
+  observed of `N` CLH threads through the ghost queue is something `N` abstract threads do. The
+  runs stay coupled since the coupling holds at the start (S16's `init_pre`) and the threads'
+  guarantees keep the invariant (`RGAlgebra.ImplementsE.of_coupledRefS_rg`).
 -/
 
 namespace Showcase.CLHRefines
@@ -513,5 +515,45 @@ theorem clh_refines (N : ℕ) :
     (sysC N N : K St) ≤[QInv N; Set.univ, relPre Prod.fst (Set.diagonal St)]
       (sysA N : K (List ℕ)) :=
   (sys_refines D N N le_rfl).mono_sim subset_rfl fun _ hx => Or.inl hx
+
+/-! ### The closed system
+
+What can be observed of CLH, run from its start with nothing else running, through its ghost
+queue, is something the abstract queue lock can do: every sequence of queues the `N` CLH threads
+go through is one `N` abstract threads go through. The coupling is kept: from the start it holds
+(S16's `init_pre`), and every step the threads take keeps the invariant (their guarantees). -/
+
+instance : Nonempty St := ⟨⟨fun _ => ⟨false⟩, 0, id, id, id, [], 0, id⟩⟩
+
+/-- What is observed of CLH: its ghost queue. -/
+def queueLens : Optics.LawfulLens St (List ℕ) where
+  get s := s.queue
+  set s q := { s with queue := q }
+  get_set _ _ := rfl
+  set_get _ := rfl
+  set_set _ _ _ := rfl
+
+theorem cplObs_QInv (N : ℕ) : cplObs queueLens (wholeLens (List ℕ)) (QInv N) = QInv N :=
+  Set.ext fun _ => ⟨fun h => h.1, fun h => ⟨h, h.1.symm⟩⟩
+
+include D in
+/-- **The CLH lock implements the abstract queue lock**: run from its start, with nothing else
+running, every sequence of ghost queues of `N` CLH threads, each acquiring and releasing forever,
+is a sequence of queues of `N` abstract queue-lock threads. -/
+theorem clh_implements (N : ℕ) (hN : 0 < N) :
+    ImplementsE queueLens (Set.diagonal St) (Init N) (sysC N N : K St)
+      (wholeLens (List ℕ)) (Set.diagonal (List ℕ)) Set.univ (sysA N : K (List ℕ)) := by
+  refine ImplementsE.of_coupledRefS_rg queueLens (wholeLens _) (QInv N) Set.univ ?_ ?_
+    (sysC_guar N N le_rfl) (fun x hx k _ => diagonal_le_relRTC N k hx) ?_ ?_
+  · intro c a c' hca hq hc
+    obtain rfl : c = c' := hc
+    exact ⟨a, Set.mem_diagonal a, hca, hq⟩
+  · exact fun c hc => ⟨c.queue, trivial, ⟨rfl, (init_pre N c hc 0 hN).2⟩, rfl⟩
+  · rintro c a c' ⟨-, hc⟩ - ⟨k, -, hg | ⟨-, hc', -⟩⟩
+    · obtain rfl : c' = c := hg
+      exact ⟨c'.queue, ⟨rfl, hc⟩, rfl, trivial⟩
+    · exact ⟨c'.queue, ⟨rfl, hc'⟩, rfl, trivial⟩
+  · rw [cplObs_QInv]
+    exact (clh_refines D N).mono_sim subset_rfl fun _ hx => hx.1
 
 end Showcase.CLHRefines
