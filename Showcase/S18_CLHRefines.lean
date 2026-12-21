@@ -23,12 +23,13 @@ does, the others idling around it (`RGAlgebra.CoupledRef.pstep`, `pstep_idle`).
 
 * `acquire_refines`: acquiring refines the abstract acquire, with a test that the thread is queued
   between joining and spinning.
-* `workerC_refines`: **a whole CLH thread**, acquiring and releasing forever, refines an abstract
-  queue-lock thread, under `Q` with the invariant, along CLH's rely, with no test inserted: the
-  swap's step itself lands where the thread is queued, so the phase starts right after it.
-
-* `workerC'_refines`: the same, for the thread in the shape it runs in as a `Comp` program
-  (`workerC'_le_run`), so that S16's contract for it applies (`thread_guar`).
+* `acqC_refines`: CLH's acquire refines the abstract acquire, with no test inserted: the swap's
+  step itself lands where the thread is queued, so the phase starts right after it.
+* `worker_refines`: **a whole CLH thread**, S16's program acquiring and releasing forever,
+  refines an abstract queue-lock thread, under `Q` with the invariant, along CLH's rely. Its runs
+  are padded steps (`worker_run_le`, from `RGAlgebra.Comp.run_update` and
+  `RGAlgebra.Comp.run_spinUntil_le`), within the commands refined above, and S16's contract
+  bounds them (`thread_guar`).
 * `clh_refines`: **`N` CLH threads in parallel** refine `N` abstract queue-lock threads, under `Q`
   with the invariant, with nothing else running. Each thread is refined along its own rely, and
   its guarantee (S16) is within the others' relies, so the rely-guarantee rule for coupled
@@ -39,6 +40,8 @@ does, the others idling around it (`RGAlgebra.CoupledRef.pstep`, `pstep_idle`).
   observed of `N` CLH threads through the ghost queue is something `N` abstract threads do. The
   runs stay coupled since the coupling holds at the start (S16's `init_pre`) and the threads'
   guarantees keep the invariant (`RGAlgebra.ImplementsE.of_coupledRefS_rg`).
+* `clh_program_implements`: the same for S16's closed system itself, `Comp.parN worker N` from
+  `Init N`.
 * `clh_implements_runs`: the same over runs, the library's semantics, where every law used is an
   instance.
 -/
@@ -46,6 +49,7 @@ does, the others idling around it (`RGAlgebra.CoupledRef.pstep`, `pstep_idle`).
 namespace Showcase.CLHRefines
 
 open RGAlgebra SeqAlgebra Presheaf Showcase.CLH
+open RGAlgebra.Comp (updateRel checkRel)
 
 variable {K : Type → Type} [∀ σ, RelyGuaranteeAlgebra (K σ)] [∀ σ, Tests (K σ) (Set σ)]
   [∀ σ, SyncSteps (K σ) σ] [Presheaf K]
@@ -56,13 +60,10 @@ def Q : Set (St × List ℕ) := {p | p.2 = p.1.queue}
 theorem Q_functional : ∀ c a a', (c, a) ∈ Q → (c, a') ∈ Q → a = a' :=
   fun _ _ _ h h' => h.trans h'.symm
 
-/-- The graph of a state update. -/
-def graph {σ : Type} (f : σ → σ) : Set (σ × σ) := {x | x.2 = f x.1}
-
 /-- A step that leaves the queue alone refines idling. -/
 theorem idle_of_queue {R : Set (St × List ℕ)} (hR : R ⊆ Q) {f : St → St}
     (hf : ∀ s, (f s).queue = s.queue) :
-    (RGAlgebra.pstep (graph f) : K St) ≤[R] (RGAlgebra.idle : K (List ℕ)) :=
+    (RGAlgebra.pstep (updateRel f) : K St) ≤[R] (RGAlgebra.idle : K (List ℕ)) :=
   CoupledRef.pstep_idle (fun c a a' h h' => Q_functional c a a' (hR h) (hR h'))
     fun c c' a a' (h : c' = f c) ha ha' => by
       rw [show a = c.queue from hR ha, show a' = c'.queue from hR ha', h, hf]
@@ -70,7 +71,7 @@ theorem idle_of_queue {R : Set (St × List ℕ)} (hR : R ⊆ Q) {f : St → St}
 /-- A step that moves the queue by `g` refines the abstract step `g`. -/
 theorem step_of_queue {R : Set (St × List ℕ)} (hR : R ⊆ Q) {f : St → St}
     {g : List ℕ → List ℕ} (hf : ∀ s, (f s).queue = g s.queue) :
-    (RGAlgebra.pstep (graph f) : K St) ≤[R] (RGAlgebra.pstep (graph g) : K (List ℕ)) :=
+    (RGAlgebra.pstep (updateRel f) : K St) ≤[R] (RGAlgebra.pstep (updateRel g) : K (List ℕ)) :=
   CoupledRef.pstep (fun c a a' h h' => Q_functional c a a' (hR h) (hR h'))
     fun c c' a a' (h : c' = f c) ha ha' => by
       change a' = g a
@@ -91,9 +92,10 @@ theorem idle_seq_pstep {σ : Type} (w : Set (σ × σ)) :
 /-- **Releasing** (`rel_code`) refines the abstract release, `queue := tl queue`: handing over
 moves the queue as it does, and taking the predecessor's node idles. -/
 theorem release_refines {R : Set (St × List ℕ)} (hR : R ⊆ Q) (i : ℕ) :
-    (RGAlgebra.pstep (graph (handOver i)) ⨾ RGAlgebra.pstep (graph (takePrev i)) : K St) ≤[R]
-      (RGAlgebra.pstep (graph List.tail) : K (List ℕ)) := by
-  rw [← pstep_seq_idle (graph List.tail)]
+    (RGAlgebra.pstep (updateRel (handOver i)) ⨾ RGAlgebra.pstep (updateRel (takePrev i)) : K St)
+      ≤[R]
+      (RGAlgebra.pstep (updateRel List.tail) : K (List ℕ)) := by
+  rw [← pstep_seq_idle (updateRel List.tail)]
   exact (step_of_queue hR (f := handOver i) (g := List.tail) fun _ => rfl).seq
     (idle_of_queue hR (f := takePrev i) fun _ => rfl)
 
@@ -101,10 +103,10 @@ theorem release_refines {R : Set (St × List ℕ)} (hR : R ⊆ Q) (i : ℕ) :
 `queue := queue @ [i]`: marking the own node and keeping the predecessor idle, and the swap moves
 the queue as it does. -/
 theorem enqueue_refines {R : Set (St × List ℕ)} (hR : R ⊆ Q) (i : ℕ) :
-    (RGAlgebra.pstep (graph (markWaiting i)) ⨾ RGAlgebra.pstep (graph (enqueue i)) ⨾
-        RGAlgebra.pstep (graph (keepPrev i)) : K St) ≤[R]
-      (RGAlgebra.pstep (graph (· ++ [i])) : K (List ℕ)) := by
-  rw [← pstep_seq_idle (graph (· ++ [i])), ← idle_seq_pstep (graph (· ++ [i]))]
+    (RGAlgebra.pstep (updateRel (markWaiting i)) ⨾ RGAlgebra.pstep (updateRel (enqueue i)) ⨾
+        RGAlgebra.pstep (updateRel (keepPrev i)) : K St) ≤[R]
+      (RGAlgebra.pstep (updateRel (· ++ [i])) : K (List ℕ)) := by
+  rw [← pstep_seq_idle (updateRel (· ++ [i])), ← idle_seq_pstep (updateRel (· ++ [i]))]
   exact ((idle_of_queue hR (f := markWaiting i) fun _ => rfl).seq
     (step_of_queue hR (f := enqueue i) (g := (· ++ [i])) fun _ => rfl)).seq
     (idle_of_queue hR (f := keepPrev i) fun _ => rfl)
@@ -116,12 +118,9 @@ then a passing one. CLH spins until its predecessor's node is free, the abstract
 at the head. Where the invariant holds and the thread is queued, the two tests agree, so the
 loops refine each other test by test, under the coupling strengthened by those facts. -/
 
-/-- A test of `c` with outcome `b`: a stuttering step where `c` is `b`. -/
-def testRel {σ : Type} (c : σ → Bool) (b : Bool) : Set (σ × σ) := {x | x.2 = x.1 ∧ c x.1 = b}
-
 /-- Spinning until `c` holds, as a command. -/
 def spinCmd {σ : Type} (c : σ → Bool) : K σ :=
-  iter (RGAlgebra.pstep (testRel c false)) ⨾ RGAlgebra.pstep (testRel c true)
+  iter (RGAlgebra.pstep (checkRel c false)) ⨾ RGAlgebra.pstep (checkRel c true)
 
 /-- CLH's test: the predecessor's node is free. -/
 def predFree (i : ℕ) (s : St) : Bool := !(s.heap (s.prev i)).wait
@@ -156,11 +155,11 @@ theorem spin_refines (N i : ℕ) :
     (spinCmd (predFree i) : K St) ≤[QSpin N i] (spinCmd (atHead i) : K (List ℕ)) := by
   have hR : ∀ c a a', (c, a) ∈ QSpin N i → (c, a') ∈ QSpin N i → a = a' :=
     fun _ _ _ h h' => h.1.1.trans h'.1.1.symm
-  have hw : ∀ b, ∀ c c' a a', (c, c') ∈ testRel (predFree i) b → (c, a) ∈ QSpin N i →
-      (c', a') ∈ QSpin N i → (a, a') ∈ testRel (atHead i) b := by
+  have hw : ∀ b, ∀ c c' a a', (c, c') ∈ checkRel (predFree i) b → (c, a) ∈ QSpin N i →
+      (c', a') ∈ QSpin N i → (a, a') ∈ checkRel (atHead i) b := by
     rintro b c c' a a' ⟨hcc, hb⟩ ⟨⟨ha, hI⟩, hi⟩ ⟨⟨ha', -⟩, -⟩
     have := predFree_iff hI hi
-    simp only [testRel, Q, Queued, Set.mem_ofPred_eq] at *
+    simp only [checkRel, Q, Queued, Set.mem_ofPred_eq] at *
     grind
   exact (CoupledRef.iter (CoupledRef.pstep hR (hw false))).seq (CoupledRef.pstep hR (hw true))
 
@@ -178,7 +177,7 @@ omit [Presheaf K] in
 /-- The spin only stutters. -/
 theorem spinCmd_le_guar {σ : Type} (c : σ → Bool) :
     (spinCmd c : K σ) ≤ guar (Set.diagonal σ) := by
-  have hsub : ∀ b, Set.diagonal σ ∪ testRel c b ⊆ Set.diagonal σ :=
+  have hsub : ∀ b, Set.diagonal σ ∪ checkRel c b ⊆ Set.diagonal σ :=
     fun b => Set.union_subset subset_rfl fun x hx => hx.1.symm
   exact (seq_mono (iter_pstep_le_guar (hsub false))
     ((pstep_le_guar _).trans (guar_mono (hsub true)))).trans (guar_seq_guar _)
@@ -196,10 +195,10 @@ until at the head, under the coupling with the invariant, along the rely: joinin
 by step, then the spin as a phase, entered where the thread is queued. -/
 theorem acquire_refines [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ] (N i : ℕ)
     {G : Set ((St × List ℕ) × (St × List ℕ))} :
-    ((RGAlgebra.pstep (graph (markWaiting i)) ⨾ RGAlgebra.pstep (graph (enqueue i)) ⨾
-        RGAlgebra.pstep (graph (keepPrev i))) ⨾ (τ (Queued i) ⨾ spinCmd (predFree i)) : K St)
+    ((RGAlgebra.pstep (updateRel (markWaiting i)) ⨾ RGAlgebra.pstep (updateRel (enqueue i)) ⨾
+        RGAlgebra.pstep (updateRel (keepPrev i))) ⨾ (τ (Queued i) ⨾ spinCmd (predFree i)) : K St)
       ≤[QInv N; G, EnvI N i]
-      (RGAlgebra.pstep (graph (· ++ [i])) ⨾ spinCmd (atHead i) : K (List ℕ)) :=
+      (RGAlgebra.pstep (updateRel (· ++ [i])) ⨾ spinCmd (atHead i) : K (List ℕ)) :=
   (CoupledRefS.of_coupledRef (enqueue_refines (fun _ h => h.1 : QInv N ⊆ Q) i)).seq (spin_phase N i)
 
 /-! ### The whole thread
@@ -210,24 +209,18 @@ the predecessor, spinning) keeps the thread queued. -/
 
 /-- CLH's acquire, as a command (`acq_code`). -/
 def acqC (i : ℕ) : K St :=
-  RGAlgebra.pstep (graph (markWaiting i)) ⨾ RGAlgebra.pstep (graph (enqueue i)) ⨾
-    RGAlgebra.pstep (graph (keepPrev i)) ⨾ spinCmd (predFree i)
+  RGAlgebra.pstep (updateRel (markWaiting i)) ⨾ RGAlgebra.pstep (updateRel (enqueue i)) ⨾
+    RGAlgebra.pstep (updateRel (keepPrev i)) ⨾ spinCmd (predFree i)
 
 /-- CLH's release, as a command (`rel_code`). -/
 def relC (i : ℕ) : K St :=
-  RGAlgebra.pstep (graph (handOver i)) ⨾ RGAlgebra.pstep (graph (takePrev i))
+  RGAlgebra.pstep (updateRel (handOver i)) ⨾ RGAlgebra.pstep (updateRel (takePrev i))
 
 /-- The abstract acquire: join the queue, spin until at the head. -/
-def acqA (i : ℕ) : K (List ℕ) := RGAlgebra.pstep (graph (· ++ [i])) ⨾ spinCmd (atHead i)
+def acqA (i : ℕ) : K (List ℕ) := RGAlgebra.pstep (updateRel (· ++ [i])) ⨾ spinCmd (atHead i)
 
 /-- The abstract release: leave the head. -/
-def relA : K (List ℕ) := RGAlgebra.pstep (graph List.tail)
-
-/-- A CLH thread: acquire and release, forever. -/
-def workerC (i : ℕ) : K St := iter (acqC i ⨾ relC i)
-
-/-- An abstract thread (`Lock_Abstract_Queue`). -/
-def workerA (i : ℕ) : K (List ℕ) := iter (acqA i ⨾ relA)
+def relA : K (List ℕ) := RGAlgebra.pstep (updateRel List.tail)
 
 variable [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ]
 
@@ -240,25 +233,25 @@ theorem acqC_refines (N i : ℕ) {G : Set ((St × List ℕ) × (St × List ℕ))
   have hfun : ∀ {R : Set (St × List ℕ)}, R ⊆ Q → ∀ c a a', (c, a) ∈ R → (c, a') ∈ R → a = a' :=
     fun hR c a a' h h' => Q_functional c a a' (hR h) (hR h')
   -- The swap's step lands where the thread is queued.
-  have hsw : (π (graph (enqueue i)) : K St) = π (graph (enqueue i)) ⨾ τ (Queued i) :=
+  have hsw : (π (updateRel (enqueue i)) : K St) = π (updateRel (enqueue i)) ⨾ τ (Queued i) :=
     (step_test_of fun x (hx : x.2 = enqueue i x.1) => by
       change i ∈ x.2.queue; rw [hx]; simp [enqueue]).symm
   have hC : (acqC i : K St) =
-      (RGAlgebra.pstep (graph (markWaiting i)) ⨾ RGAlgebra.idle ⨾ π (graph (enqueue i))) ⨾
-        (τ (Queued i) ⨾ ((RGAlgebra.idle ⨾ RGAlgebra.pstep (graph (keepPrev i))) ⨾
+      (RGAlgebra.pstep (updateRel (markWaiting i)) ⨾ RGAlgebra.idle ⨾ π (updateRel (enqueue i))) ⨾
+        (τ (Queued i) ⨾ ((RGAlgebra.idle ⨾ RGAlgebra.pstep (updateRel (keepPrev i))) ⨾
           spinCmd (predFree i))) := by
-    have he : (RGAlgebra.pstep (graph (enqueue i)) : K St) =
-        (RGAlgebra.idle ⨾ π (graph (enqueue i))) ⨾ RGAlgebra.idle := rfl
+    have he : (RGAlgebra.pstep (updateRel (enqueue i)) : K St) =
+        (RGAlgebra.idle ⨾ π (updateRel (enqueue i))) ⨾ RGAlgebra.idle := rfl
     conv_lhs => rw [acqC, he, hsw]
     simp only [SeqAlgebra.seq_assoc]
   have hA : (acqA i : K (List ℕ)) =
-      (RGAlgebra.idle ⨾ RGAlgebra.idle ⨾ π (graph (· ++ [i]))) ⨾
+      (RGAlgebra.idle ⨾ RGAlgebra.idle ⨾ π (updateRel (· ++ [i]))) ⨾
         ((RGAlgebra.idle ⨾ RGAlgebra.idle) ⨾ spinCmd (atHead i)) := by
     rw [acqA, RGAlgebra.pstep, idle_seq_idle]
     simp only [SeqAlgebra.seq_assoc]
   rw [hC, hA]
   refine CoupledRefS.seq (CoupledRefS.of_coupledRef ?_) (CoupledRefS.phase (w := Set.diagonal St ∪
-    graph (keepPrev i)) ?_ ?_ (fun _ hx _ _ h => hx.1.2.2.2.2.1.1.mp h)
+    updateRel (keepPrev i)) ?_ ?_ (fun _ hx _ _ h => hx.1.2.2.2.2.1.1.mp h)
     (CoupledRefS.of_coupledRef ?_))
   · -- Before the phase: marking the node idles, and the swap's step joins the queue.
     refine ((idle_of_queue hRQ (f := markWaiting i) fun _ => rfl).seq
@@ -267,9 +260,9 @@ theorem acqC_refines (N i : ℕ) {G : Set ((St × List ℕ) × (St × List ℕ))
     rw [show a = c.queue from hRQ ha, show a' = c'.queue from hRQ ha', h]
     rfl
   · -- The phase's own steps: idling, keeping the predecessor, spinning.
-    have hd : Set.diagonal St ⊆ Set.diagonal St ∪ graph (keepPrev i) := Set.subset_union_left
+    have hd : Set.diagonal St ⊆ Set.diagonal St ∪ updateRel (keepPrev i) := Set.subset_union_left
     exact (seq_mono (seq_mono (idle_le_guar.trans (guar_mono hd))
-      (pstep_le_guar (graph (keepPrev i))))
+      (pstep_le_guar (updateRel (keepPrev i))))
       ((spinCmd_le_guar (predFree i)).trans (guar_mono hd))).trans
       ((seq_mono_left (guar_seq_guar _) _).trans (guar_seq_guar _))
   · rintro x (hx | hx) h
@@ -286,20 +279,14 @@ theorem relC_refines (N i : ℕ) {G : Set ((St × List ℕ) × (St × List ℕ))
     (relC i : K St) ≤[QInv N; G, EnvI N i] relA :=
   CoupledRefS.of_coupledRef (release_refines (fun _ h => h.1 : QInv N ⊆ Q) i)
 
-/-- **A CLH thread refines an abstract queue-lock thread**, acquiring and releasing forever,
-under the coupling that the abstract queue is CLH's ghost queue and the invariant holds, with
-CLH's rely as the environment. -/
-theorem workerC_refines (N i : ℕ) {G : Set ((St × List ℕ) × (St × List ℕ))} :
-    (workerC i : K St) ≤[QInv N; G, EnvI N i] workerA i :=
-  CoupledRefS.iter ((acqC_refines N i).seq (relC_refines N i))
+/-! ### The programs' runs
 
-/-! ### The threads' guarantees, from S16
+S16 proves each CLH thread's rely-guarantee triple for its program, and the refinement above is of
+commands. A program's runs are a command (`Comp.run`): for S16's programs, padded steps
+(`RGAlgebra.Comp.run_update`, `RGAlgebra.Comp.run_spinUntil_le`), within the commands above. So
+the triple bounds the program's runs, and the refinement holds of them. -/
 
-S16 proves each CLH thread's rely-guarantee triple for its program. A program's runs are
-commands (`Comp.run`), and those of S16's programs include the commands above, so the triple
-bounds them. -/
-
-section Guarantee
+section Runs
 
 omit [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ] in
 /-- A partial triple bounds the program's runs from its precondition by its rely and
@@ -311,69 +298,19 @@ theorem test_seq_run_le {r g : Set (St × St)} {p : Set St} {m : Comp (K St) Uni
   exact h'.trans (iSup_le fun _ => rgp_le_rgSpec _ _ _)
 
 omit [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ] in
-/-- An atomic update is the padded step of its graph. -/
-theorem update_eq_cmd (f : St → St) :
-    (Comp.update f : Comp (K St) Unit) = Comp.cmd (RGAlgebra.pstep (graph f)) := by
-  unfold Comp.update Comp.atomic
-  rw [Comp.spec_unit]
-  congr 2
-  ext x
-  simp [graph, eq_comm]
-
-omit [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ] in
-/-- A test's run with outcome `b` includes the stuttering step where `c` is `b`. -/
-theorem check_ret_ge (c : St → Bool) (b : Bool) :
-    (RGAlgebra.pstep (testRel c b) : K St) ≤ (Comp.check c : Comp (K St) Bool).ret b := by
-  unfold Comp.check Comp.atomic
-  rw [Comp.spec_ret]
-  refine le_sup_of_le_left (le_of_eq (congrArg _ ?_))
-  ext x
-  simp only [testRel, Set.mem_ofPred_eq, Prod.mk.injEq]
-  exact ⟨fun ⟨h₁, h₂⟩ => ⟨h₂, h₁.symm⟩, fun ⟨h₁, h₂⟩ => ⟨h₂.symm, h₁⟩⟩
-
-omit [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ] in
-/-- The spin's runs include its command. -/
-theorem spin_le_run (c : St → Bool) :
-    (spinCmd c : K St) ≤ (Comp.spinUntil c : Comp (K St) Unit).run := by
-  unfold Comp.spinUntil Comp.loopUntil
-  rw [Comp.run_bind_pure, Comp.run_forIn_unit, Comp.run_unit, Comp.run_unit]
-  refine seq_mono (iter_mono ?_) ?_
-  · rw [Comp.bind_ret]
-    refine le_sup_of_le_right (le_iSup_of_le (ForInStep.yield ()) ?_)
-    rw [Comp.bind_ret]
-    refine le_trans ?_ (seq_mono_left (le_sup_of_le_right (le_iSup_of_le false le_rfl)) _)
-    simp only [Bool.false_eq_true, ↓reduceIte, Comp.bind_ret, Comp.pure_ret, Comp.pure_div,
-      Comp.unit_self, bot_sup_eq]
-    rw [Comp.yields_yield, Comp.pure_ret, Comp.unit_self]
-    simp only [SeqAlgebra.seq_nil, iSup_const]
-    exact check_ret_ge c false
-  · rw [Comp.bind_ret]
-    refine le_sup_of_le_right (le_iSup_of_le (ForInStep.done ()) ?_)
-    rw [Comp.bind_ret]
-    refine le_trans ?_ (seq_mono_left (le_sup_of_le_right (le_iSup_of_le true le_rfl)) _)
-    simp only [↓reduceIte, Comp.pure_ret, Comp.unit_self, Comp.dones_done, SeqAlgebra.seq_nil]
-    exact check_ret_ge c true
-
-omit [∀ σ, Tests (K σ) (Set σ)] [∀ σ, SyncSteps (K σ) σ] [Presheaf K] [∀ σ, InfiniteSync (K σ) σ]
-  [∀ σ, Subsystems (K σ) σ] in
-/-- A bind's runs include a run of the first, then of the rest. -/
-theorem run_seq_le_run_bind (m : Comp (K St) Unit) (k : Unit → Comp (K St) Unit) :
-    (m.run ⨾ (k ()).run : K St) ≤ (m >>= k).run := by
-  rw [Comp.run_bind, Comp.toProg_apply, Comp.run_unit]
-  exact le_sup_of_le_right (le_iSup_of_le () le_rfl)
-
-omit [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ] in
-theorem acqC_le_run (i : ℕ) : (acqC i : K St) ≤ (acquire i : Comp (K St) Unit).run := by
+/-- Acquiring runs CLH's acquire. -/
+theorem acquire_run_le (i : ℕ) : ((acquire i : Comp (K St) Unit).run : K St) ≤ acqC i := by
   unfold acquire acqC
-  rw [update_eq_cmd, Comp.run_cmd_bind, update_eq_cmd, Comp.run_cmd_bind, update_eq_cmd,
-    Comp.run_cmd_bind]
+  rw [Comp.update_eq_cmd, Comp.run_cmd_bind, Comp.update_eq_cmd, Comp.run_cmd_bind,
+    Comp.update_eq_cmd, Comp.run_cmd_bind]
   simp only [SeqAlgebra.seq_assoc]
-  exact seq_mono_right _ (seq_mono_right _ (seq_mono_right _ (spin_le_run _)))
+  exact seq_mono_right _ (seq_mono_right _ (seq_mono_right _ (Comp.run_spinUntil_le (C := K St) _)))
 
 omit [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ] in
-theorem relC_le_run (i : ℕ) : (relC i : K St) ≤ (release i : Comp (K St) Unit).run := by
+/-- Releasing runs CLH's release. -/
+theorem release_run (i : ℕ) : ((release i : Comp (K St) Unit).run : K St) = relC i := by
   unfold release relC
-  rw [update_eq_cmd, Comp.run_cmd_bind, update_eq_cmd, Comp.cmd_run]
+  rw [Comp.update_eq_cmd, Comp.run_cmd_bind, Comp.run_update]
 
 /-- A CLH thread as it runs: iterations of acquiring and releasing, and, since it never exits,
 one that never ends. -/
@@ -383,50 +320,56 @@ def workerC' (i : ℕ) : K St := iter (acqC i ⨾ relC i) ⨾ ((acqC i ⨾ relC 
 def workerA' (i : ℕ) : K (List ℕ) := iter (acqA i ⨾ relA) ⨾ ((acqA i ⨾ relA) ⨾ ⊥)
 
 omit [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ] in
-theorem workerC'_le_run (i : ℕ) : (workerC' i : K St) ≤ (worker i : Comp (K St) Unit).run := by
+/-- **A CLH thread runs as `workerC'`**: its iterations acquire and release, and it exits only by
+an iteration that never ends. -/
+theorem worker_run_le (i : ℕ) : ((worker i : Comp (K St) Unit).run : K St) ≤ workerC' i := by
   unfold worker workerC'
-  rw [Comp.run_bind_pure, Comp.run_forIn_unit, Comp.run_unit, Comp.run_unit]
-  refine seq_mono (iter_mono ?_) ?_
-  · rw [Comp.bind_ret]
-    refine le_sup_of_le_right (le_iSup_of_le (ForInStep.yield ()) ?_)
-    rw [Comp.yields_yield, Comp.pure_ret, Comp.unit_self, SeqAlgebra.seq_nil, Comp.bind_ret]
-    refine le_sup_of_le_right (le_iSup_of_le () ?_)
-    rw [Comp.bind_ret]
-    refine seq_mono ((acqC_le_run i).trans_eq (Comp.run_unit _))
-      (le_sup_of_le_right (le_iSup_of_le () ?_))
-    rw [Comp.pure_ret, Comp.unit_self, SeqAlgebra.seq_nil]
-    exact (relC_le_run i).trans_eq (Comp.run_unit _)
-  · rw [Comp.bind_ret]
-    refine le_sup_of_le_left ?_
-    rw [Comp.bind_div]
-    refine le_sup_of_le_right (le_iSup_of_le () ?_)
-    rw [Comp.bind_div, SeqAlgebra.seq_assoc]
-    refine seq_mono ((acqC_le_run i).trans_eq (Comp.run_unit _))
-      (le_sup_of_le_right (le_iSup_of_le () ?_))
-    rw [Comp.pure_div]
-    exact seq_mono_left ((relC_le_run i).trans_eq (Comp.run_unit _)) _
+  have ha : (acquire i : Comp (K St) Unit).ret () ≤ acqC i :=
+    (Comp.run_unit _).symm.le.trans (acquire_run_le i)
+  have hr : (release i : Comp (K St) Unit).ret () ≤ relC i :=
+    (Comp.run_unit _).symm.le.trans (release_run i).le
+  have hd : ∀ (m : Comp (K St) Unit) (c : K St), m.ret () ≤ c → m.div ≤ c ⨾ ⊥ := fun m c h =>
+    (m.ret_seq_bot ()).symm.le.trans (seq_mono_left h _)
+  rw [Comp.run_bind_pure, Comp.run_forIn_unit_ret]
+  simp only [Comp.bind_ret, Comp.pure_ret, Comp.unit_self,
+    Comp.unit_of_ne (show ForInStep.done () ≠ ForInStep.yield () by simp), iSup_unique,
+    PUnit.default_eq_unit,
+    SeqAlgebra.seq_nil, Comp.ret_seq_bot]
+  refine seq_mono (iter_mono (sup_le ?_ ?_)) (sup_le ?_ ?_)
+  · rw [← Comp.div_seq _ (relC i)]
+    exact seq_mono_left ((Comp.div_le_ret _ ()).trans ha) _
+  · exact seq_mono ha (sup_le ((Comp.div_le_ret _ ()).trans hr) hr)
+  · rw [← Comp.div_seq _ (relC i ⨾ ⊥), SeqAlgebra.seq_assoc]
+    exact seq_mono_left ((Comp.div_le_ret _ ()).trans ha) _
+  · rw [sup_idem, SeqAlgebra.seq_assoc]
+    exact seq_mono ha (hd _ _ hr)
 
-end Guarantee
-
+end Runs
 
 /-! ### All the threads
 
 Each thread, from where it starts, keeps to its guarantee while its environment keeps to its rely
-(S16, through `workerC'_le_run`), and refines an abstract thread along its rely. The rely-guarantee
+(S16's `worker_rg`), and refines an abstract thread along its rely. The rely-guarantee
 rule for coupled refinement (`RGAlgebra.CoupledRefS.par_rg`) composes them, thread by thread. -/
 
 omit [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ] in
 /-- A CLH thread from where it starts keeps to its guarantee while its environment keeps to its
 rely (S16's `worker_rg`). -/
 theorem thread_guar (N i : ℕ) (hi : i < N) :
-    (τ (Mid0 i ∩ Invar N) ⨾ workerC' i : K St) ≤ rgSpec (relRTC (Rely N i)) (Guar N i) :=
-  (seq_mono_right _ (workerC'_le_run i)).trans (test_seq_run_le (worker_rg (C := K St) N i hi))
+    (τ (Mid0 i ∩ Invar N) ⨾ (worker i).run : K St) ≤ rgSpec (relRTC (Rely N i)) (Guar N i) :=
+  test_seq_run_le (worker_rg (C := K St) N i hi)
 
 /-- A CLH thread as it runs refines an abstract thread as it runs, along the rely. -/
 theorem workerC'_refines (N i : ℕ) {G : Set ((St × List ℕ) × (St × List ℕ))} :
     (workerC' i : K St) ≤[QInv N; G, EnvI N i] workerA' i :=
   have hA := (acqC_refines N i (G := G)).seq (relC_refines N i (G := G))
   (CoupledRefS.iter hA).seq (hA.seq CoupledRefS.bot)
+
+/-- **A CLH thread, S16's program, refines an abstract thread** as they run, under the coupling
+that the abstract queue is CLH's ghost queue and the invariant holds, along CLH's rely. -/
+theorem worker_refines (N i : ℕ) {G : Set ((St × List ℕ) × (St × List ℕ))} :
+    ((worker i).run : K St) ≤[QInv N; G, EnvI N i] workerA' i :=
+  (workerC'_refines N i).mono (worker_run_le i) le_rfl
 
 /-- What threads `n, …, N - 1` may do. -/
 def Envs (N n : ℕ) : Set (St × St) := Set.diagonal St ∪ {x | ∃ k, n ≤ k ∧ k < N ∧ x ∈ Guar N k}
@@ -438,9 +381,9 @@ def Relies (N n : ℕ) : Set (St × St) := {x | ∀ k < n, x ∈ relRTC (Rely N 
 def Guars (N n : ℕ) : Set (St × St) := {x | ∃ k < n, x ∈ Guar N k}
 
 /-- CLH threads `0, …, n - 1` in parallel, each from where it starts. -/
-def sysC (N : ℕ) : ℕ → K St
+noncomputable def sysC (N : ℕ) : ℕ → K St
   | 0 => RelyGuaranteeAlgebra.skip
-  | n + 1 => (τ (Mid0 n ∩ Invar N) ⨾ workerC' n) ∥ sysC N n
+  | n + 1 => (τ (Mid0 n ∩ Invar N) ⨾ (worker n).run) ∥ sysC N n
 
 /-- Abstract threads `0, …, n - 1` in parallel. -/
 def sysA : ℕ → K (List ℕ)
@@ -489,7 +432,7 @@ theorem sys_refines (N : ℕ) : ∀ n ≤ N,
     · rintro x (hx | ⟨k, hk, hkN, hx⟩) j hj
       · exact diagonal_le_relRTC N j hx
       · exact guar_le_relRTC (by omega) (by omega) hx
-    · refine ((workerC'_refines N n).mono (test_seq_le _ _) le_rfl).mono_sim subset_rfl ?_
+    · refine ((worker_refines N n).mono (test_seq_le _ _) le_rfl).mono_sim subset_rfl ?_
       rintro x ((hx | ⟨k, hk, hkN, hx⟩) | ⟨_, k, hk, hx⟩)
       · exact diagonal_le_rely N n hx
       · exact guar_le_rely N hnN (by omega) hx
@@ -551,6 +494,48 @@ theorem clh_implements (N : ℕ) (hN : 0 < N) :
 
 end Showcase.CLHRefines
 
+/-! ### S16's program
+
+S16's closed system is `Comp.parN worker N` from `Init N`. From there every thread starts where
+`sysC` tests it does (S16's `init_pre`), so the program runs as `sysC`, and implements the
+abstract queue lock. -/
+
+namespace Showcase.CLHRefines
+
+open RGAlgebra SeqAlgebra Showcase.CLH
+
+variable {K : Type → Type} [∀ σ, RelyGuaranteeAlgebra (K σ)] [∀ σ, Tests (K σ) (Set σ)]
+  [∀ σ, SyncSteps (K σ) σ]
+
+/-- From the start, S16's threads run as `sysC`. -/
+theorem parN_run_le (N : ℕ) : ∀ n ≤ N,
+    (τ (Init N) ⨾ (Comp.parN worker n).run : K St) ≤ τ (Init N) ⨾ sysC N n
+  | 0, _ => by
+    change τ (Init N) ⨾ (pure () : Comp (K St) Unit).run ≤ _
+    rw [Comp.run_pure]
+    exact seq_mono_right _ (nil_le_skip St)
+  | n + 1, hn => by
+    rw [Comp.run_parN, sysC, Tests.test_seq_par, Tests.test_seq_par]
+    refine par_mono (le_of_eq ?_) (parN_run_le N n (Nat.le_of_succ_le hn))
+    rw [← SeqAlgebra.seq_assoc, SeqTests.test_seq,
+      inf_eq_left.mpr fun s hs => init_pre N s hs n hn]
+
+variable [Presheaf K] [∀ σ, InfiniteSync (K σ) σ] [∀ σ, Subsystems (K σ) σ]
+  (D : Type*) [TwoThreadAlgebra D (St × List ℕ)] [ParSpan (K (St × List ℕ)) (St × List ℕ) D]
+  [ParSpanLaws (K (St × List ℕ)) (St × List ℕ) D] [TwoThreadSync D (St × List ℕ)]
+
+include D in
+/-- **S16's CLH lock implements the abstract queue lock**: run from its start with nothing else
+running, every sequence of ghost queues of S16's `N` threads (`Comp.parN worker N`) is one of
+`N` abstract queue-lock threads. -/
+theorem clh_program_implements (N : ℕ) (hN : 0 < N) :
+    ImplementsE queueLens (Set.diagonal St) (Init N) ((Comp.parN worker N).run : K St)
+      (wholeLens (List ℕ)) (Set.diagonal (List ℕ)) Set.univ (sysA N : K (List ℕ)) :=
+  (blockE_le_of_rely_conj queueLens (Set.subset_univ _) (Init N)
+    ((parN_run_le N N le_rfl).trans (le_rely_conj _ _))).trans (clh_implements D N hN)
+
+end Showcase.CLHRefines
+
 /-! ### Over runs
 
 The theorems above hold in any model with the laws they use. Runs, the library's semantics, are
@@ -565,11 +550,11 @@ open RGAlgebra Showcase.CLH
 abbrev Run (σ : Type) := Obs.Cmd (Obs.Flagged.fails (Obs.Runs σ Obs.Agent))
 
 /-- **Over runs, the CLH lock implements the abstract queue lock**: run from its start with
-nothing else running, every sequence of ghost queues of `N` CLH threads is one of `N` abstract
-queue-lock threads. -/
+nothing else running, every sequence of ghost queues of S16's `N` CLH threads is one of `N`
+abstract queue-lock threads. -/
 theorem clh_implements_runs (N : ℕ) (hN : 0 < N) :
-    ImplementsE queueLens (Set.diagonal St) (Init N) (sysC N N : Run St)
+    ImplementsE queueLens (Set.diagonal St) (Init N) ((Comp.parN worker N).run : Run St)
       (wholeLens (List ℕ)) (Set.diagonal (List ℕ)) Set.univ (sysA N : Run (List ℕ)) :=
-  clh_implements (Obs.Cmd (Obs.Flagged.fails (Obs.Runs (St × List ℕ) Obs.Agent2))) N hN
+  clh_program_implements (Obs.Cmd (Obs.Flagged.fails (Obs.Runs (St × List ℕ) Obs.Agent2))) N hN
 
 end Showcase.CLHRefines
