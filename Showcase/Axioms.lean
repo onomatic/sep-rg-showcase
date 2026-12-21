@@ -16,6 +16,7 @@ import Showcase.S14_AnyNumber
 import Showcase.S15_SLCoupling
 import Showcase.S16_CLH
 import Showcase.S17_MCS
+import Showcase.S18_CLHRefines
 
 /-!
 # What the examples rest on
@@ -42,6 +43,6 @@ elab "#check_showcase_axioms" : command => do
         ok := false
   if ok then logInfo m!"{n} declarations, using only propext, Classical.choice and Quot.sound"
 
-/-- info: 1428 declarations, using only propext, Classical.choice and Quot.sound -/
+/-- info: 1494 declarations, using only propext, Classical.choice and Quot.sound -/
 #guard_msgs in
 #check_showcase_axioms
